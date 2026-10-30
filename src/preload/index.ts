@@ -3,14 +3,33 @@ import { RemoteInputEvent, SavedDevice } from '../shared/types';
 
 // Direct channel to the Windows input service (null until the main process sends one, and on macOS)
 let hostInputPort: MessagePort | null = null;
+// Events sent with applyHostInputEvent, waiting for the service to report them injected
+let hostInputAckSeq = 0;
+const hostInputAckWaiters = new Map<number, () => void>();
+
+/** A port that goes away will never ack: release its waiters so the sender doesn't stall. */
+function releaseHostInputAckWaiters(): void {
+  for (const resolve of hostInputAckWaiters.values()) resolve();
+  hostInputAckWaiters.clear();
+}
+
 ipcRenderer.on('host:input-port', (event) => {
   hostInputPort?.close();
+  releaseHostInputAckWaiters();
   hostInputPort = event.ports[0] || null;
+  if (hostInputPort) {
+    hostInputPort.onmessage = (e) => {
+      if (e.data?.type !== '__ack') return;
+      hostInputAckWaiters.get(e.data.id)?.();
+      hostInputAckWaiters.delete(e.data.id);
+    };
+  }
   hostInputPort?.start();
 });
 ipcRenderer.on('host:input-port-closed', () => {
   hostInputPort?.close();
   hostInputPort = null; // fall back to the main process until a new port arrives
+  releaseHostInputAckWaiters();
 });
 
 const api = {
@@ -55,6 +74,16 @@ const api = {
       return;
     }
     ipcRenderer.send('host:input-event', ev);
+  },
+  // Same route, but resolves once the event has been injected (flow control for mouse moves / wheel)
+  applyHostInputEvent: (ev: RemoteInputEvent): Promise<unknown> => {
+    if (hostInputPort) {
+      const id = ++hostInputAckSeq;
+      const acked = new Promise<void>((resolve) => hostInputAckWaiters.set(id, resolve));
+      hostInputPort.postMessage({ type: '__acked', id, event: ev });
+      return acked;
+    }
+    return ipcRenderer.invoke('host:input-event-acked', ev);
   },
   releaseHostInputs: () => {
     hostInputPort?.postMessage({ type: '__release' });

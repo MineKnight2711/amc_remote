@@ -316,6 +316,10 @@ function registerIpcHandlers(): void {
     inputController.handleEvent(inputEvent, store.get().allowClipboardSync);
   });
 
+  ipcMain.handle('host:input-event-acked', (_event, inputEvent: RemoteInputEvent) => {
+    inputController.handleEvent(inputEvent, store.get().allowClipboardSync);
+  });
+
   ipcMain.on('host:release-inputs', () => {
     inputController.releaseAllInputs();
   });
@@ -334,7 +338,10 @@ function registerIpcHandlers(): void {
     if (!inputController.hasRemoteInjector()) return local;
     // Key counters and mouse mapping live in the input service; elevation info is the same either way
     const remote = await inputServiceDiagnostics();
-    return remote ? { ...local, ...remote, inputService: 'on' } : { ...local, inputService: 'no-reply' };
+    // perf* are then the service's; keep the main thread's own stall too
+    return remote
+      ? { ...local, ...remote, mainLoopLagMs: local.perfLoopLagMs, inputService: 'on' }
+      : { ...local, inputService: 'no-reply' };
   });
 
   // Host WebRTC signaling back to connected client (works for both WS and Cloud ID)

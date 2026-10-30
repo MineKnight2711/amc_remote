@@ -164,6 +164,8 @@ export class InputController {
   private keysDown = new Map<string, number>();
   // Counters only: key identities are never recorded (at the login window they are a password)
   private keyStats = { received: 0, posted: 0, unmapped: 0, viaHidSource: 0, viaHelper: 0 };
+  // Cost of applying events on this process's thread since the last getDiagnostics() call
+  private perf = { events: 0, totalMs: 0, maxMs: 0, maxLoopLagMs: 0 };
   // Privileged input helper (root LaunchDaemon) for the macOS login window / lock screen
   private helper: InputHelperClient | null = null;
 
@@ -192,6 +194,13 @@ export class InputController {
     } = {}
   ) {
     this.initNativeBindings();
+    // Thread stall detector: how late a 100ms timer fires
+    let lastTick = performance.now();
+    setInterval(() => {
+      const now = performance.now();
+      this.perf.maxLoopLagMs = Math.max(this.perf.maxLoopLagMs, now - lastTick - 100);
+      lastTick = now;
+    }, 100).unref();
     if (process.platform === 'darwin') {
       // Connect to the helper daemon; it's only used for keys when at the login window (or --force-helper)
       this.helper = new InputHelperClient(process.env.SWIFTDESK_HELPER_SOCK || DEFAULT_HELPER_SOCKET);
@@ -328,7 +337,13 @@ export class InputController {
         return null;
       }
     };
+    const perf = this.perf;
+    this.perf = { events: 0, totalMs: 0, maxMs: 0, maxLoopLagMs: 0 };
     return {
+      perfEvents: perf.events,
+      perfAvgMs: perf.events ? Number((perf.totalMs / perf.events).toFixed(2)) : 0,
+      perfMaxMs: Math.round(perf.maxMs),
+      perfLoopLagMs: Math.round(perf.maxLoopLagMs),
       loginWindow: this.loginWindow,
       accessibility: process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(false) : true,
       postEventAccess: call(this.macPreflightPostEvent),
@@ -451,6 +466,7 @@ export class InputController {
       this.remoteInjector({ type: 'event', event });
       return;
     }
+    const startedAt = performance.now();
     try {
       switch (event.type) {
         case 'mousemove': {
@@ -505,6 +521,10 @@ export class InputController {
     } catch (err) {
       console.error('[InputController] Error handling input event:', err);
     }
+    const elapsedMs = performance.now() - startedAt;
+    this.perf.events++;
+    this.perf.totalMs += elapsedMs;
+    this.perf.maxMs = Math.max(this.perf.maxMs, elapsedMs);
   }
 
   /**
