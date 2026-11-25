@@ -27,6 +27,12 @@ const api = {
 
   readClipboard: () => ipcRenderer.invoke('app:read-clipboard'),
   writeClipboard: (text: string) => ipcRenderer.invoke('app:write-clipboard', text),
+  // Changes whenever something is copied (null: no native counter); lets callers skip reading the clipboard
+  getClipboardToken: () => ipcRenderer.invoke('app:clipboard-token'),
+  // Host: text copied on this machine while a viewer is connected
+  onHostLocalClipboard: (callback: (text: string) => void) => {
+    ipcRenderer.on('host:local-clipboard', (_e, text) => callback(text));
+  },
 
   // High-speed fire-and-forget channels for Host WebRTC & Input
   sendHostInputEvent: (ev: RemoteInputEvent) => ipcRenderer.send('host:input-event', ev),

@@ -327,6 +327,8 @@
   const elBtnViewerFullscreen = document.getElementById('btn-viewer-fullscreen')!;
   const elBtnViewerDisconnect = document.getElementById('btn-viewer-disconnect')!;
   const elViewerStage = document.getElementById('viewer-stage')!;
+  const elViewerToolbar = document.getElementById('viewer-toolbar')!;
+  const elViewerToolbarTab = document.getElementById('viewer-toolbar-tab')!;
   const elRemoteVideo = document.getElementById('remote-video') as HTMLVideoElement;
   const elRemoteCanvas = document.getElementById('remote-canvas') as HTMLCanvasElement;
   const elViewerLoading = document.getElementById('viewer-loading')!;
@@ -675,6 +677,19 @@
     return Math.max(1, width / maxRes.width, height / maxRes.height);
   }
 
+  /**
+   * Re-applies the downscale when the capture size changes. Until the first frames arrive, Chromium
+   * reports the capture constraints (3840x2160) as the track size, so a 1920x1080 host would otherwise
+   * keep streaming at half the requested resolution; the host's screen resolution can also change.
+   */
+  async function reconcileSenderScale(peer: HostPeerSession): Promise<void> {
+    const sender = peer.videoSender;
+    if (!sender) return;
+    const want = resolutionScale(peer.stream?.getVideoTracks()[0], peer.maxResolution);
+    const have = sender.getParameters().encodings?.[0]?.scaleResolutionDownBy || 1;
+    if (Math.abs(want - have) / have > 0.01) await tuneSenderEncoding(peer);
+  }
+
   async function tuneSenderEncoding(peer: HostPeerSession): Promise<void> {
     const sender = peer.videoSender;
     if (!sender) return;
@@ -875,6 +890,7 @@
 
       // Share encoder health with the viewer so it can tell CPU/bandwidth limits from network issues
       peerSession.statsTimer = window.setInterval(async () => {
+        void reconcileSenderScale(peerSession);
         const input = await swiftdesk.getInputDiagnostics().catch(() => null);
         if (reliableChannel.readyState !== 'open') {
           // P2P is down (frame relay): report over the signaling path instead
@@ -1265,6 +1281,12 @@
       return;
     }
 
+    if (msg.type === 'clipboard-update') {
+      noteHostActivity();
+      applyRemoteClipboard(msg.text);
+      return;
+    }
+
     if (msg.type === 'pong' && msg.ts) {
       noteHostActivity();
       currentPingMs = Math.max(1, Date.now() - msg.ts);
@@ -1286,6 +1308,7 @@
             elRemoteCanvas.width = img.width;
             elRemoteCanvas.height = img.height;
             elStatRes.textContent = `${img.width}x${img.height}`;
+            applyVideoLayout();
           }
           const ctx = elRemoteCanvas.getContext('2d');
           if (ctx) {
@@ -1322,6 +1345,7 @@
       noteHostActivity();
       // New session: push the current clipboard once the channels are up
       lastClipboardSent = '';
+      lastClipboardToken = null;
       window.setTimeout(() => syncClipboardToRemote(), 1500);
       elBtnConnectNow.disabled = false;
       elConnectStatusMsg.textContent = '';
@@ -1426,6 +1450,8 @@
           noteHostActivity();
           currentPingMs = Math.max(1, Date.now() - data.ts);
           elStatPing.textContent = `${currentPingMs} ms`;
+        } else if (data.type === 'clipboard-update') {
+          applyRemoteClipboard(data.text);
         } else if (data.type === 'host-stats') {
           const srcChanged =
             data.srcWidth !== lastHostStats?.srcWidth || data.srcHeight !== lastHostStats?.srcHeight;
@@ -1504,6 +1530,7 @@
           if (elRemoteVideo.videoWidth && elRemoteVideo.videoHeight) {
             elStatRes.textContent = `${elRemoteVideo.videoWidth}x${elRemoteVideo.videoHeight}`;
           }
+          applyVideoLayout();
         };
       }
     };
@@ -2250,27 +2277,73 @@
 
   /** Concrete max size for the host; null = native capture size. */
   function resolveMaxResolution(): MaxResolution | null {
-    const choice = currentConfig?.viewerResolution || 'display';
+    const choice = currentConfig?.viewerResolution || 'window';
     if (choice === 'native') return null;
-    if (choice === 'display') {
-      // The display's logical size (e.g. 2560x1440 on a 4K HiDPI panel), not its physical pixels
-      const d = activeDisplayInfo();
-      return d ? { width: d.width, height: d.height } : null;
-    }
+    if (choice === 'window') return stagePhysicalSize() || displayLogicalSize();
+    if (choice === 'display') return displayLogicalSize();
     return parseResolution(choice);
   }
 
+  /** The remote display's logical size (e.g. 2560x1440 on a 4K HiDPI panel), not its physical pixels. */
+  function displayLogicalSize(): MaxResolution | null {
+    const d = activeDisplayInfo();
+    return d ? { width: d.width, height: d.height } : null;
+  }
+
+  /**
+   * The viewing area in physical screen pixels ("Vừa khung xem"). Streaming exactly this much means
+   * the picture is scaled once, on the host, and then drawn 1:1 here — instead of encoding 2560x1440
+   * and letting the browser shrink it again to fit a window, which blurs text.
+   */
+  function stagePhysicalSize(): MaxResolution | null {
+    const r = elViewerStage.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.round(r.width * dpr);
+    const height = Math.round(r.height * dpr);
+    return width >= 160 && height >= 120 ? { width, height } : null;
+  }
+
+  /** What the host will actually send for a max size: the remote screen's aspect, fitted inside it. */
+  function fittedStreamSize(max: MaxResolution | null): MaxResolution | null {
+    if (!max) return null;
+    const d = activeDisplayInfo();
+    const srcW = lastHostStats?.srcWidth || d?.width;
+    const srcH = lastHostStats?.srcHeight || d?.height;
+    if (!srcW || !srcH) return max;
+    const scale = Math.max(1, srcW / max.width, srcH / max.height);
+    return { width: Math.round(srcW / scale), height: Math.round(srcH / scale) };
+  }
+
+  let lastSentResolutionKey = '';
   function sendResolutionToHost(): void {
     const res = resolveMaxResolution();
+    lastSentResolutionKey = res ? `${res.width}x${res.height}` : 'native';
     sendClientSignaling({ type: 'change-resolution', maxWidth: res?.width || 0, maxHeight: res?.height || 0 });
   }
 
+  // "Vừa khung xem" follows the window: resizing it or entering fullscreen re-sizes the stream, once
+  // the size has settled (each change makes the encoder restart with a keyframe)
+  let windowResolutionTimer: number | null = null;
+  function scheduleWindowResolutionUpdate(): void {
+    if ((currentConfig?.viewerResolution || 'window') !== 'window') return;
+    if (!sessionEstablished || elViewerOverlay.classList.contains('hidden')) return;
+    if (windowResolutionTimer) clearTimeout(windowResolutionTimer);
+    windowResolutionTimer = window.setTimeout(() => {
+      windowResolutionTimer = null;
+      const res = resolveMaxResolution();
+      if ((res ? `${res.width}x${res.height}` : 'native') !== lastSentResolutionKey) sendResolutionToHost();
+      renderResolutionSelect();
+    }, 500);
+  }
+
   function renderResolutionSelect(): void {
-    const choice = currentConfig?.viewerResolution || 'display';
+    const choice = currentConfig?.viewerResolution || 'window';
     const d = activeDisplayInfo();
     const src = lastHostStats?.srcWidth ? `${lastHostStats.srcWidth}×${lastHostStats.srcHeight}` : '';
     const opt = (value: string) => elViewerResSelect.querySelector<HTMLOptionElement>(`option[value="${value}"]`);
     opt('display')!.textContent = d ? `${d.width}×${d.height} · Theo màn hình` : 'Theo màn hình';
+    const fitted = fittedStreamSize(stagePhysicalSize());
+    opt('window')!.textContent = fitted ? `${fitted.width}×${fitted.height} · Vừa khung xem` : 'Vừa khung xem · nét nhất';
     opt('native')!.textContent = src ? `${src} · Gốc` : 'Gốc (tối đa)';
 
     // A custom size gets its own option so the select can show it
@@ -2380,6 +2453,7 @@
       renderResolutionSelect();
       sendResolutionToHost();
     } catch {}
+    elViewerStage.focus();
   });
 
   elViewerQualitySelect.addEventListener('change', () => {
@@ -2389,25 +2463,29 @@
       quality: clientQuality,
     });
     showToast(`Đã chuyển chế độ truyền hình ảnh sang ${clientQuality.toUpperCase()}`, 'info');
+    elViewerStage.focus();
   });
 
   elBtnViewerScale.addEventListener('click', () => {
     isOriginalScale = !isOriginalScale;
-    elRemoteVideo.classList.toggle('scale-original', isOriginalScale);
-    elRemoteCanvas.classList.toggle('scale-original', isOriginalScale);
     elBtnViewerScale.classList.toggle('active', isOriginalScale);
     elBtnViewerScale.title = isOriginalScale
       ? 'Đang: tỉ lệ 1:1. Nhấn để vừa khung hình'
       : 'Đang: vừa khung hình. Nhấn để xem tỉ lệ 1:1';
+    applyVideoLayout();
   });
 
-  // --- Clipboard: this machine -> remote ---
+  // --- Clipboard, both ways ---
   // Copy here, paste there: the local clipboard is pushed to the host whenever it changes while the
-  // viewer has focus, and right when the viewer regains focus (after copying in another app). The host
-  // applies it only if its "clipboard sync" setting is on.
+  // viewer has focus, and right when the viewer regains focus (after copying in another app). Text
+  // copied ON the remote arrives as 'clipboard-update' and is written here (applyRemoteClipboard).
+  // The host shares in both directions only if its "clipboard sync" setting is on.
   const CLIPBOARD_POLL_MS = 800;
   const CLIPBOARD_MAX_BYTES = 60_000; // stays well under the DataChannel / MQTT message limits
+  // Last text exchanged with the remote (sent or received): never pushed back automatically
   let lastClipboardSent = '';
+  // OS clipboard change counter at the last check: unchanged = nothing new copied, skip reading it
+  let lastClipboardToken: number | null = null;
   // The push in progress, if any: a Ctrl+V waits on it (see the keydown handler)
   let clipboardSyncPromise: Promise<void> | null = null;
 
@@ -2419,6 +2497,11 @@
     if (!sessionEstablished) return Promise.resolve();
     if (clipboardSyncPromise) return clipboardSyncPromise;
     clipboardSyncPromise = (async () => {
+      if (!manual) {
+        const token: number | null = await swiftdesk.getClipboardToken().catch(() => null);
+        if (token !== null && token === lastClipboardToken) return;
+        lastClipboardToken = token;
+      }
       const text: string = (await swiftdesk.readClipboard().catch(() => '')) || '';
       if (!text) {
         if (manual) showToast('Clipboard hiện tại đang trống', 'info');
@@ -2452,6 +2535,32 @@
     syncClipboardToRemote(true);
   });
 
+  /** Text copied on the remote machine: make it pasteable here. */
+  function applyRemoteClipboard(text: unknown): void {
+    if (typeof text !== 'string' || !text) return;
+    lastClipboardSent = text; // came from the remote: don't push it back
+    swiftdesk.writeClipboard(text).catch(() => {});
+    // Quiet confirmation on the clipboard button instead of a toast on every copy
+    elBtnViewerClipboard.classList.remove('clip-received');
+    void elBtnViewerClipboard.offsetWidth; // restart the animation
+    elBtnViewerClipboard.classList.add('clip-received');
+  }
+
+  // Host: text copied on this machine while viewers are connected goes to each of them, over the
+  // encrypted P2P data channel when it's up, else over the signaling path (relay)
+  swiftdesk.onHostLocalClipboard((text: string) => {
+    const msg = { type: 'clipboard-update', text };
+    for (const [sessionId, peer] of hostPeers) {
+      if (peer.reliableChannel?.readyState === 'open') {
+        try {
+          peer.reliableChannel.send(JSON.stringify(msg));
+          continue;
+        } catch {}
+      }
+      swiftdesk.sendSignalToClient(sessionId, msg);
+    }
+  });
+
   elViewerStats.addEventListener('click', async () => {
     if (!lastDiagnostics) return;
     await swiftdesk.writeClipboard(lastDiagnostics);
@@ -2476,6 +2585,151 @@
     } else {
       document.exitFullscreen().catch(() => {});
     }
+  });
+
+  // --- Pixel-exact picture ---
+  // When the stream already matches the viewing area (always the case with "Vừa khung xem"), it is
+  // drawn at exactly one stream pixel per screen pixel: CSS size = stream size / devicePixelRatio, with
+  // the corner snapped to a whole device pixel (a half-pixel offset would resample every frame). The
+  // 1:1 button uses the same sizing. Anything else is fitted with object-fit: contain as before.
+  const PIXEL_EXACT_MAX_UPSCALE = 1.06; // up to ~6% smaller than the stage: shown 1:1, not stretched
+  const PIXEL_EXACT_MIN_SCALE = 0.995; // up to ~0.5% larger (encoder rounding): shown 1:1, edge cropped
+
+  function applyVideoLayout(): void {
+    const stage = elViewerStage.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    for (const el of [elRemoteVideo, elRemoteCanvas] as HTMLElement[]) {
+      const vw = el === elRemoteVideo ? elRemoteVideo.videoWidth : elRemoteCanvas.width;
+      const vh = el === elRemoteVideo ? elRemoteVideo.videoHeight : elRemoteCanvas.height;
+      const fit = vw && vh && stage.width && stage.height ? Math.min((stage.width * dpr) / vw, (stage.height * dpr) / vh) : 0;
+      const exact = fit > 0 && (isOriginalScale || (fit >= PIXEL_EXACT_MIN_SCALE && fit <= PIXEL_EXACT_MAX_UPSCALE));
+      el.classList.toggle('pixel-exact', exact);
+      if (!exact) {
+        el.style.width = el.style.height = el.style.left = el.style.top = '';
+        continue;
+      }
+      const left = Math.round(stage.left * dpr + (stage.width * dpr - vw) / 2) / dpr - stage.left;
+      const top = Math.round(stage.top * dpr + (stage.height * dpr - vh) / 2) / dpr - stage.top;
+      el.style.width = `${vw / dpr}px`;
+      el.style.height = `${vh / dpr}px`;
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
+    }
+  }
+
+  // The stream's own size changes (new resolution from the host, encoder adapting)
+  elRemoteVideo.addEventListener('resize', () => {
+    if (elRemoteVideo.videoWidth && elRemoteVideo.videoHeight) {
+      elStatRes.textContent = `${elRemoteVideo.videoWidth}x${elRemoteVideo.videoHeight}`;
+    }
+    applyVideoLayout();
+  });
+
+  // The viewing area changes (window resize, fullscreen, toolbar shown/hidden)
+  new ResizeObserver(() => {
+    applyVideoLayout();
+    scheduleWindowResolutionUpdate();
+  }).observe(elViewerStage);
+
+  // Moving the window to a monitor with another scale factor changes physical pixels, not CSS size
+  let dprQuery: MediaQueryList | null = null;
+  function watchDevicePixelRatio(): void {
+    dprQuery?.removeEventListener('change', onDevicePixelRatioChange);
+    dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    dprQuery.addEventListener('change', onDevicePixelRatioChange);
+  }
+  function onDevicePixelRatioChange(): void {
+    watchDevicePixelRatio();
+    applyVideoLayout();
+    scheduleWindowResolutionUpdate();
+  }
+  watchDevicePixelRatio();
+
+  // --- Fullscreen: auto-hiding toolbar ---
+  // The toolbar floats over the picture and slides away so the remote screen gets the whole monitor
+  // (2560x1440 shown 1:1 on a 2560x1440 screen). It comes back after resting the mouse on the very top
+  // edge, or on the grab handle, and leaves again when the mouse goes back to the picture. The edge
+  // zone is tiny and needs a short dwell, so reaching for the Mac's menu bar doesn't trigger it.
+  const TOOLBAR_REVEAL_EDGE_PX = 2;
+  const TOOLBAR_REVEAL_DWELL_MS = 300;
+  let toolbarRevealTimer: number | null = null;
+  let toolbarHideTimer: number | null = null;
+  let fullscreenHintShown = false;
+
+  function isViewerFullscreen(): boolean {
+    return document.fullscreenElement === elViewerOverlay;
+  }
+
+  function isToolbarBusy(): boolean {
+    const active = document.activeElement;
+    return (
+      elViewerToolbar.matches(':hover') ||
+      !elViewerKeysMenu.classList.contains('hidden') ||
+      !elResPopover.classList.contains('hidden') ||
+      (active instanceof HTMLSelectElement && elViewerToolbar.contains(active))
+    );
+  }
+
+  function revealToolbar(): void {
+    if (toolbarHideTimer) {
+      clearTimeout(toolbarHideTimer);
+      toolbarHideTimer = null;
+    }
+    elViewerOverlay.classList.add('toolbar-revealed');
+  }
+
+  function scheduleToolbarHide(delayMs: number): void {
+    if (!isViewerFullscreen() || toolbarHideTimer) return;
+    toolbarHideTimer = window.setTimeout(() => {
+      toolbarHideTimer = null;
+      if (!isViewerFullscreen()) return;
+      if (isToolbarBusy()) {
+        scheduleToolbarHide(delayMs); // a menu / select is still in use: check again later
+        return;
+      }
+      elViewerOverlay.classList.remove('toolbar-revealed');
+    }, delayMs);
+  }
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isViewerFullscreen()) return;
+    if (e.clientY <= TOOLBAR_REVEAL_EDGE_PX) {
+      if (!toolbarRevealTimer) {
+        toolbarRevealTimer = window.setTimeout(() => {
+          toolbarRevealTimer = null;
+          revealToolbar();
+        }, TOOLBAR_REVEAL_DWELL_MS);
+      }
+      return;
+    }
+    if (toolbarRevealTimer) {
+      clearTimeout(toolbarRevealTimer);
+      toolbarRevealTimer = null;
+    }
+    const overToolbar = elViewerToolbar.contains(e.target as Node);
+    if (elViewerOverlay.classList.contains('toolbar-revealed') && !overToolbar) scheduleToolbarHide(400);
+  });
+
+  elViewerToolbarTab.addEventListener('mouseenter', revealToolbar);
+  elViewerToolbarTab.addEventListener('click', revealToolbar);
+  elViewerToolbar.addEventListener('mouseenter', revealToolbar);
+  elViewerToolbar.addEventListener('mouseleave', () => scheduleToolbarHide(600));
+
+  document.addEventListener('fullscreenchange', () => {
+    const fullscreen = isViewerFullscreen();
+    elViewerOverlay.classList.toggle('is-fullscreen', fullscreen);
+    if (fullscreen) {
+      // Show where the toolbar went, then tuck it away
+      revealToolbar();
+      scheduleToolbarHide(2500);
+      if (!fullscreenHintShown) {
+        fullscreenHintShown = true;
+        showToast('Toàn màn hình: đưa chuột sát mép trên để hiện thanh công cụ', 'info');
+      }
+    } else {
+      elViewerOverlay.classList.remove('toolbar-revealed');
+    }
+    elViewerStage.focus();
   });
 
   elBtnViewerDisconnect.addEventListener('click', () => {

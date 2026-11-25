@@ -54,9 +54,10 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 ## 2. Dùng khi điều khiển Mac từ Windows
 
 - **Ctrl trái** = ⌘ (copy/dán/undo). **Ctrl phải** = Control thật (dừng lệnh Terminal: Ctrl phải + C). Có nút "Dừng lệnh Terminal" trong menu ⌨.
-- **Clipboard** tự đồng bộ khi copy; dán bằng Ctrl trái + V.
+- **Clipboard hai chiều:** copy ở máy nào cũng dán được ở máy kia (Ctrl trái + V trên Mac, Ctrl + V trên Windows). Nút clipboard trên toolbar nháy xanh khi vừa nhận nội dung từ máy đích. Máy đích phải bật "Cho phép đồng bộ Clipboard". Nếu macOS hỏi quyền cho SwiftDesk dán từ app khác, chọn Cho phép.
 - **Gõ tiếng Việt:** bật bộ gõ **trên Mac**, TẮT bộ gõ trên Windows (bật cả hai sẽ lỗi dấu).
-- **Độ phân giải:** chọn "Theo màn hình" (vd 2560×1440) thay vì "Gốc" (4K) để FPS cao hơn.
+- **Độ phân giải:** chọn **"Vừa khung xem"** (mặc định). Máy đích sẽ gửi đúng bằng số pixel thật của khung xem, nên hình hiển thị 1:1, chữ nét nhất, và tự đổi theo khi bạn kéo to/nhỏ cửa sổ.
+- **Muốn thấy đúng 2560×1440:** bấm **Toàn màn hình**. Toolbar tự ẩn để màn hình Mac chiếm trọn màn hình; đưa chuột sát mép trên để hiện lại. Ở chế độ cửa sổ, thanh tiêu đề + toolbar + taskbar chiếm chỗ nên khung xem luôn nhỏ hơn màn hình (vd 2218×1248 trên màn 2560×1440 scale 150%), và có viền đen hai bên do tỉ lệ khung khác 16:9.
 - **Chẩn đoán:** bấm vào thanh FPS/ping trên toolbar để copy một dòng thông tin (path P2P/Relay, FPS, helper=…, v.v.).
 
 ## 3. Các vấn đề / việc cần xử lý về sau

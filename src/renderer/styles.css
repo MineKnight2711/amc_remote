@@ -1271,12 +1271,51 @@ body {
   pointer-events: none;
 }
 
-.remote-video.scale-original {
-  object-fit: none;
-  width: auto;
-  height: auto;
+/* One stream pixel per screen pixel: size and position are set inline by applyVideoLayout() as
+   stream size / devicePixelRatio, snapped to the device-pixel grid, so nothing is resampled. */
+.remote-video.pixel-exact {
+  position: absolute;
   max-width: none;
   max-height: none;
+  object-fit: fill;
+}
+
+/* Fullscreen: the toolbar floats over the picture and slides away, so the remote screen gets every
+   pixel of the monitor. It comes back from the top edge or the grab handle. */
+.viewer-overlay.is-fullscreen .viewer-toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transform: translateY(-100%);
+  transition: transform 0.16s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.viewer-overlay.is-fullscreen.toolbar-revealed .viewer-toolbar {
+  transform: none;
+}
+
+.viewer-toolbar-tab {
+  display: none;
+}
+
+.viewer-overlay.is-fullscreen .viewer-toolbar-tab {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 120px;
+  height: 6px;
+  transform: translateX(-50%);
+  border-radius: 0 0 6px 6px;
+  background: rgba(148, 163, 184, 0.45);
+  z-index: 1005;
+  cursor: pointer;
+}
+
+.viewer-overlay.is-fullscreen.toolbar-revealed .viewer-toolbar-tab {
+  display: none;
 }
 
 .viewer-loading {
@@ -1379,4 +1418,23 @@ body {
 .cloud-id-sub {
   font-size: 12px;
   color: #d1d5db;
+}
+
+/* Clipboard received from the remote: a short pulse on the toolbar's clipboard button */
+.tb-icon-btn.clip-received {
+  animation: clip-received 0.9s ease-out;
+}
+
+@keyframes clip-received {
+  0% {
+    color: #34d399;
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+  }
+  70% {
+    color: #34d399;
+    box-shadow: 0 0 0 7px rgba(52, 211, 153, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+  }
 }

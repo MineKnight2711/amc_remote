@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { screen, clipboard, systemPreferences } from 'electron';
 import { RemoteInputEvent } from '../shared/types';
 import { InputHelperClient, DEFAULT_HELPER_SOCKET } from './input-helper-client';
+import { noteClipboardFromRemote } from './clipboard-watch';
 
 // Windows Mouse Flags
 const MOUSEEVENTF_LEFTDOWN = 0x0002;
@@ -434,6 +435,7 @@ export class InputController {
         }
         case 'clipboard-set': {
           if (allowClipboard && typeof event.text === 'string') {
+            noteClipboardFromRemote(event.text); // so the host's clipboard watch doesn't echo it back
             clipboard.writeText(event.text);
           }
           break;

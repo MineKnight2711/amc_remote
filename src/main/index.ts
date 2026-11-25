@@ -18,6 +18,7 @@ import { HostSignalingServer, isDeviceIdFormat } from './signaling-server';
 import { TrayManager } from './tray';
 import { UpnpPortMapper } from './upnp';
 import { KeyboardCapture } from './keyboard-capture';
+import { HostClipboardWatcher, clipboardChangeToken } from './clipboard-watch';
 import { initFileLogger, writeLine } from './logger';
 import { RemoteInputEvent, SavedDevice } from '../shared/types';
 
@@ -339,6 +340,7 @@ function registerIpcHandlers(): void {
     }
 
     trayManager?.refreshMenu();
+    refreshHostClipboardWatch(); // the clipboard-sync setting may have changed
     return {
       success: serverResult.success,
       error: serverResult.error,
@@ -408,6 +410,8 @@ function registerIpcHandlers(): void {
     return clipboard.readText();
   });
 
+  ipcMain.handle('app:clipboard-token', () => clipboardChangeToken());
+
   ipcMain.handle('app:write-clipboard', (_event, text: string) => {
     clipboard.writeText(text || '');
     return true;
@@ -421,6 +425,12 @@ app.on('child-process-gone', (_e, details) => {
 });
 
 let displayAwakeId: number | null = null;
+// Host side of two-way clipboard: text copied here goes to the connected viewer(s)
+let hostClipboard: HostClipboardWatcher | null = null;
+
+function refreshHostClipboardWatch(): void {
+  hostClipboard?.setActive(signalingServer.getActiveSessions().length > 0 && store.get().allowClipboardSync);
+}
 let lastSessionCount = 0;
 
 /**
@@ -441,6 +451,7 @@ function onSessionsChanged(): void {
     displayAwakeId = null;
   }
   lastSessionCount = count;
+  refreshHostClipboardWatch();
 }
 
 app.whenReady().then(async () => {
@@ -484,6 +495,10 @@ app.whenReady().then(async () => {
 
   // Captured keys are fed to the viewer renderer, which forwards them exactly like DOM key events
   if (!isLoginWindowMode) {
+    // The host renderer owns the peer connections, so it relays the text to each viewer
+    hostClipboard = new HostClipboardWatcher((text) => {
+      mainWindow?.webContents.send('host:local-clipboard', text);
+    });
     kbCapture = new KeyboardCapture((key) => {
       mainWindow?.webContents.send('viewer:captured-key', key);
     });
@@ -547,6 +562,7 @@ app.on('before-quit', (e) => {
     powerSaveBlocker.stop(powerSaveId);
   }
   kbCapture?.dispose();
+  hostClipboard?.setActive(false);
   inputController?.dispose();
   const cleanup = Promise.all([signalingServer?.stop(), upnpMapper.releaseAll()]);
   Promise.race([cleanup, new Promise((r) => setTimeout(r, 2000))])

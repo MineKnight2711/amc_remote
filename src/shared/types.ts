@@ -43,7 +43,7 @@ export interface AppConfig {
   defaultQuality: QualityPreset;
   allowClipboardSync: boolean;
   mapCtrlToCmd: boolean; // Viewer on Windows/Linux controlling a Mac: Ctrl acts as ⌘ (and Win as Control)
-  viewerResolution: string; // Max stream resolution: 'display' | 'native' | 'WIDTHxHEIGHT'
+  viewerResolution: string; // Max stream resolution: 'window' | 'display' | 'native' | 'WIDTHxHEIGHT'
   viewerCursor: 'dot' | 'arrow' | 'none'; // How the local cursor is drawn over the remote video
   keyboardCapture: boolean; // Windows: capture OS-reserved key combos (Win, Alt+Tab) for the remote
   savedDevices: SavedDevice[];

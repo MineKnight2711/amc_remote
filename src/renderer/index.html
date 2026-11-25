@@ -248,6 +248,8 @@
 
   <!-- FULLSCREEN / OVERLAY REMOTE DESKTOP VIEWER SESSION -->
   <div id="viewer-overlay" class="viewer-overlay hidden">
+    <!-- Fullscreen only: grab handle that brings back the auto-hidden toolbar -->
+    <div id="viewer-toolbar-tab" class="viewer-toolbar-tab" title="Hiện thanh công cụ"></div>
     <!-- Top Control Bar: one row, never wraps; collapses progressively on narrow windows -->
     <div id="viewer-toolbar" class="viewer-toolbar">
       <div class="tb-peer" title="Thiết bị đang điều khiển">
@@ -287,6 +289,7 @@
         <label class="tb-select" title="Độ phân giải truyền: thấp hơn = mượt hơn và ít tốn băng thông">
           <svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 12V9h3M17 12v3h-3" /></svg>
           <select id="viewer-res-select">
+            <option value="window">Vừa khung xem · nét nhất</option>
             <option value="display">Theo màn hình</option>
             <option value="native">Gốc (tối đa)</option>
             <option value="2560x1440">2560×1440</option>
@@ -352,7 +355,7 @@
           </div>
         </div>
 
-        <button id="btn-viewer-fullscreen" class="tb-icon-btn" title="Toàn màn hình (F11)">
+        <button id="btn-viewer-fullscreen" class="tb-icon-btn" title="Toàn màn hình (thanh công cụ tự ẩn, đưa chuột lên mép trên để hiện lại)">
           <svg class="tb-ico" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
         </button>
 
