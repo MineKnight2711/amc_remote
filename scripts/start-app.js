@@ -5,6 +5,26 @@ const { execSync, spawn } = require('child_process');
 const rootDir = path.join(__dirname, '..');
 
 if (process.platform !== 'darwin') {
+  // Windows "Chế độ Admin" (scripts/win-admin.ps1): start the elevated copy through its scheduled task.
+  // Extra arguments (e.g. --multi-instance for testing) or SWIFTDESK_NO_ADMIN=1 skip it.
+  if (process.platform === 'win32' && process.argv.length <= 2 && !process.env.SWIFTDESK_NO_ADMIN) {
+    const adminTask = '\\SwiftDesk\\Open';
+    let adminMode = false;
+    try {
+      execSync(`schtasks /query /tn "${adminTask}"`, { stdio: 'ignore' });
+      adminMode = true;
+    } catch {}
+    if (adminMode) {
+      try {
+        execSync(`schtasks /run /tn "${adminTask}"`, { stdio: 'ignore' });
+        console.log('[SwiftDesk] Chế độ Admin: đã mở SwiftDesk với quyền Administrator.');
+        console.log(`[SwiftDesk] Log: ${path.join(process.env.APPDATA || '', 'SwiftDesk', 'logs')}`);
+        process.exit(0);
+      } catch (err) {
+        console.warn('[SwiftDesk] Không mở được bản quyền Admin, chạy bản thường:', err.message);
+      }
+    }
+  }
   // On Windows / Linux: launch Electron normally
   const electronBinary = require('electron');
   const child = spawn(electronBinary, [rootDir, ...process.argv.slice(2)], {

@@ -3,6 +3,7 @@ import { screen, clipboard, systemPreferences } from 'electron';
 import { RemoteInputEvent } from '../shared/types';
 import { InputHelperClient, DEFAULT_HELPER_SOCKET } from './input-helper-client';
 import { noteClipboardFromRemote } from './clipboard-watch';
+import { isSelfElevated, foregroundInputBlock } from './win-elevation';
 
 // Windows Mouse Flags
 const MOUSEEVENTF_LEFTDOWN = 0x0002;
@@ -317,6 +318,9 @@ export class InputController {
       eventSource: this.loginWindow ? (this.hidSystemEventSource() ? 'hid' : 'none') : 'default',
       keyInject: this.keyInjectState,
       mouse: this.mouseBoundsSource,
+      // Windows: an "as administrator" window in front swallows all of our input (UIPI)
+      admin: process.platform === 'win32' ? isSelfElevated() : undefined,
+      inputBlockedBy: process.platform === 'win32' ? foregroundInputBlock()?.exe || null : undefined,
     };
   }
 

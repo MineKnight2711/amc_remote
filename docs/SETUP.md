@@ -16,6 +16,13 @@ npm start
 - Lần đầu chạy sẽ tạo shortcut **SwiftDesk** trên Desktop và Start Menu → sau này mở bằng shortcut, không cần terminal.
 - Mở lại khi app đang chạy: app tự khởi động lại vào bản build mới nhất.
 - **Bắt toàn bộ bàn phím** bật sẵn: Win, Alt+Tab, Win+C… được gửi sang máy đích. Bấm chuột ra ngoài cửa sổ để nhả. Tắt trong menu ⌨ nếu cần.
+- **Chế độ Admin (nên bật trên máy Windows được điều khiển):** Windows chặn chuột/phím của app thường khi cửa sổ phía trước chạy quyền Administrator (Legion Zone, Command Prompt "Run as administrator", Task Manager…) → màn hình như bị đơ. Bật một lần, **ngay tại máy đó** (cần bấm Yes trên hộp thoại UAC):
+
+  ```bash
+  npm run win:admin
+  ```
+
+  SwiftDesk sẽ luôn chạy quyền Admin (tự khởi động khi đăng nhập, `npm start` và shortcut cũng mở bản Admin, không hỏi UAC nữa). Xem trạng thái: `npm run win:admin:status`; gỡ: `npm run win:admin:uninstall`. Khi chưa bật mà gặp cửa sổ Admin, máy điều khiển sẽ hiện thông báo nêu tên cửa sổ đang chắn.
 
 ### Máy Mac (thường là máy được điều khiển)
 
@@ -55,7 +62,7 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 
 - **Ctrl trái** = ⌘ (copy/dán/undo). **Ctrl phải** = Control thật (dừng lệnh Terminal: Ctrl phải + C). Có nút "Dừng lệnh Terminal" trong menu ⌨.
 - **Clipboard hai chiều:** copy ở máy nào cũng dán được ở máy kia (Ctrl trái + V trên Mac, Ctrl + V trên Windows). Nút clipboard trên toolbar nháy xanh khi vừa nhận nội dung từ máy đích. Máy đích phải bật "Cho phép đồng bộ Clipboard". Nếu macOS hỏi quyền cho SwiftDesk dán từ app khác, chọn Cho phép.
-- **Gõ tiếng Việt:** bật bộ gõ **trên Mac**, TẮT bộ gõ trên Windows (bật cả hai sẽ lỗi dấu).
+- **Gõ tiếng Việt:** khuyến nghị chỉ bật bộ gõ ở **một** máy. Bật EVKey trên máy điều khiển cũng được: SwiftDesk gửi đúng ký tự đã ghép ("â", "ệ"…) sang máy đích. Nếu vẫn thấy lỗi dấu khi bật cả hai máy, tắt bộ gõ trên máy đích.
 - **Độ phân giải:** chọn **"Vừa khung xem"** (mặc định). Máy đích sẽ gửi đúng bằng số pixel thật của khung xem, nên hình hiển thị 1:1, chữ nét nhất, và tự đổi theo khi bạn kéo to/nhỏ cửa sổ.
 - **Muốn thấy đúng 2560×1440:** bấm **Toàn màn hình**. Toolbar tự ẩn để màn hình Mac chiếm trọn màn hình; đưa chuột sát mép trên để hiện lại. Ở chế độ cửa sổ, thanh tiêu đề + toolbar + taskbar chiếm chỗ nên khung xem luôn nhỏ hơn màn hình (vd 2218×1248 trên màn 2560×1440 scale 150%), và có viền đen hai bên do tỉ lệ khung khác 16:9.
 - **Chẩn đoán:** bấm vào thanh FPS/ping trên toolbar để copy một dòng thông tin (path P2P/Relay, FPS, helper=…, v.v.).
@@ -66,6 +73,7 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 - **FileVault:** đang TẮT trên máy này. Nếu bật, sau khi **khởi động lại** sẽ có màn hình mở khoá FileVault TRƯỚC khi hệ thống chạy → không phần mềm nào vào được ở bước đó (dùng `sudo fdesetup authrestart` khi cần restart).
 - **Tắt nguồn hẳn = không vào được từ xa.** Nên dùng Sleep thay vì Shut Down. `sudo bash scripts/mac-loginwindow.sh power` bật tự khởi động lại khi có điện + Wake-on-LAN.
 - **Kết nối P2P thất bại → Relay ~3–6 FPS** (qua MQTT công cộng). Xảy ra khi cả hai mạng đều không có đường trực tiếp (IPv6 / UPnP). Hướng cải thiện: dựng TURN server riêng (coturn).
+- **Hộp thoại UAC và màn hình khoá của Windows** vẫn không điều khiển được kể cả ở Chế độ Admin (chúng chạy trên "secure desktop"). Muốn qua được cần một service quyền SYSTEM giống helper trên Mac — việc để sau.
 - **Alt+Tab** gửi sang Mac ở dạng phím thô (không phải trình chuyển app của macOS là ⌘Tab) — dùng nút trên toolbar để chuyển app.
 - **Bảo mật:** giữ mật khẩu khoá màn hình + KHÔNG bật tự động đăng nhập; socket của helper mở quyền 0666 (chấp nhận được với máy cá nhân, nhưng là điểm cần cân nhắc nếu nhiều người dùng chung máy).
 - **Electron trên Node mới (v26):** script tự tải binary Electron nếu thiếu.

@@ -136,8 +136,30 @@
       `keys=${input.keysPosted}/${input.keysReceived} unmapped=${input.keysUnmapped} ` +
       `viaHidSrc=${input.keysViaHidSource ?? '?'} src=${input.eventSource ?? '?'} ` +
       `helper=${input.helper ?? '?'} viaHelper=${input.keysViaHelper ?? '?'} ` +
-      `inject=${input.keyInject ?? '?'} mouse=${input.mouse ?? '?'}]`
+      `inject=${input.keyInject ?? '?'} mouse=${input.mouse ?? '?'}` +
+      (input.admin !== undefined ? ` admin=${b(input.admin)} blockedBy=${input.inputBlockedBy || 'none'}` : '') +
+      ']'
     );
+  }
+
+  // Windows host: an "as administrator" window in front makes Windows drop all of SwiftDesk's input
+  // (UIPI), so the remote looks frozen. Say why, once per change, instead of leaving it a mystery.
+  let hostInputBlockedBy: string | null = null;
+  function noteHostInputState(input: Record<string, unknown> | null | undefined): void {
+    if (!input || input.inputBlockedBy === undefined) return;
+    const by = typeof input.inputBlockedBy === 'string' && input.inputBlockedBy ? input.inputBlockedBy : null;
+    if (by === hostInputBlockedBy) return;
+    hostInputBlockedBy = by;
+    if (by) {
+      showToast(
+        `Máy đích: cửa sổ "${by}" chạy quyền Administrator nên Windows chặn chuột/phím từ SwiftDesk. ` +
+          'Bật Chế độ Admin cho SwiftDesk trên máy đích (một lần: npm run win:admin) để điều khiển được cả cửa sổ này.',
+        'error',
+        12000
+      );
+    } else {
+      showToast('Máy đích: đã nhận chuột/phím trở lại', 'success');
+    }
   }
 
   // Host-side WebRTC/input state sent over signaling while P2P is down (relay), so the diagnostic
@@ -335,7 +357,7 @@
   const elViewerLoadingText = document.getElementById('viewer-loading-text')!;
 
   // --- Helpers ---
-  function showToast(message: string, type: 'info' | 'success' | 'error' = 'info'): void {
+  function showToast(message: string, type: 'info' | 'success' | 'error' = 'info', durationMs = 3400): void {
     const container = document.getElementById('toast-container')!;
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
@@ -343,7 +365,7 @@
     container.appendChild(toast);
     setTimeout(() => {
       toast.remove();
-    }, 3400);
+    }, durationMs);
   }
 
   function formatPlatform(platform: string): string {
@@ -1278,6 +1300,7 @@
     if (msg.type === 'host-diag') {
       noteHostActivity();
       lastHostDiag = msg;
+      noteHostInputState(msg.input);
       return;
     }
 
@@ -1346,6 +1369,7 @@
       // New session: push the current clipboard once the channels are up
       lastClipboardSent = '';
       lastClipboardToken = null;
+      hostInputBlockedBy = null;
       window.setTimeout(() => syncClipboardToRemote(), 1500);
       elBtnConnectNow.disabled = false;
       elConnectStatusMsg.textContent = '';
@@ -1456,6 +1480,7 @@
           const srcChanged =
             data.srcWidth !== lastHostStats?.srcWidth || data.srcHeight !== lastHostStats?.srcHeight;
           lastHostStats = data;
+          noteHostInputState(data.input);
           if (srcChanged) renderResolutionSelect(); // "Gốc" label shows the real capture size
         }
       } catch {}
@@ -2009,6 +2034,29 @@
     return [...key].length === 1; // 'Unidentified', 'Process', 'Dead'... are names, not characters
   }
 
+  const US_SHIFTED_DIGITS = ')!@#$%^&*(';
+
+  /**
+   * A character typed by an input method running on THIS machine (EVKey, Unikey...) rather than by the
+   * physical key: the IME deletes the previous letter with Backspace and posts "â" / "ệ" on an event
+   * whose key code it reused ('KeyA', 'Digit6'...). Forwarding that code typed the wrong key on the
+   * remote right after the Backspace removed a letter, which looked like swallowed characters. Such a
+   * character is sent as text instead. Modified keys (Option+letter, Ctrl / ⌘ shortcuts) stay keys.
+   */
+  function isLocallyComposedCharacter(e: KeyboardEvent, code: string): boolean {
+    if (!isSingleCharacter(e.key) || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const ch = e.key;
+    if (ch.codePointAt(0)! > 0x7e) return true; // "â", "ệ", "đ"...: never a plain US key
+    // An ASCII character on a letter / digit key that can't produce it (an IME re-emitting text)
+    const letter = /^Key([A-Z])$/.exec(code);
+    if (letter) return ch.toUpperCase() !== letter[1];
+    const digit = /^Digit([0-9])$/.exec(code);
+    if (digit) return ch !== digit[1] && ch !== US_SHIFTED_DIGITS[Number(digit[1])];
+    return false;
+  }
+  // Keys whose keydown went out as text: their keyup must not reach the remote as a key release
+  const keysSentAsText = new Set<string>();
+
   // Controlling a Mac: LEFT Ctrl acts as ⌘ (copy, paste, undo...). RIGHT Ctrl and the Win key stay a real
   // Control, which macOS terminals need: ^C to stop a command, ^D, ^Z, ^R...
   const CTRL_CMD_SWAP: Record<string, { code: string; keyCode: number }> = {
@@ -2116,6 +2164,12 @@
       return;
     }
     e.preventDefault();
+    if (isLocallyComposedCharacter(e, code)) {
+      keysSentAsText.add(code);
+      sendKeyOrdered({ type: 'text', text: e.key });
+      return;
+    }
+    keysSentAsText.delete(code);
     sendRemoteKeyDown(code, e.keyCode, e.key);
   });
 
@@ -2133,7 +2187,9 @@
     e.preventDefault();
     e.stopPropagation();
     const code = resolveDomCode(e);
-    if (code) sendRemoteKeyUp(code, e.keyCode, e.key);
+    if (!code) return;
+    if (keysSentAsText.delete(code)) return; // its keydown was typed as text
+    sendRemoteKeyUp(code, e.keyCode, e.key);
   });
 
   // OS-level keyboard pass-through (Windows): keys the browser never sees (Win+C, Alt+Tab...) arrive

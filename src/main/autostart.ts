@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { app, shell } from 'electron';
 
 const APP_REG_NAME = 'SwiftDeskRemote';
@@ -9,6 +9,9 @@ const MAC_PLIST_ID = 'com.swiftdesk.remote';
 const WIN_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 // Written by Electron's own login item before the AppUserModelId was set
 const LEGACY_WIN_RUN_NAME = 'electron.app.Electron';
+// "Chế độ Admin" (scripts/win-admin.ps1): scheduled tasks that start SwiftDesk elevated
+const WIN_ADMIN_TASK_OPEN = '\\SwiftDesk\\Open';
+const WIN_ADMIN_TASK_LOGON = '\\SwiftDesk\\Logon';
 
 export class AutoStartManager {
   /**
@@ -28,6 +31,16 @@ export class AutoStartManager {
         app.setLoginItemSettings({ openAtLogin: false, path: execPath, args });
       } catch {}
       await this.removeLegacyWindowsRunEntry(appPath);
+      if (this.isWindowsAdminModeInstalled()) {
+        // The elevated logon task replaces the Run entry, which would start a second, non-elevated copy
+        await this.setWindowsRegistryAutoStart(false, execPath, args);
+        await new Promise<void>((resolve) =>
+          execFile('schtasks', ['/change', '/tn', WIN_ADMIN_TASK_LOGON, enable ? '/enable' : '/disable'], { windowsHide: true }, () =>
+            resolve()
+          )
+        );
+        return enable;
+      }
       await this.setWindowsRegistryAutoStart(enable, execPath, args);
       return enable;
     }
@@ -50,6 +63,17 @@ export class AutoStartManager {
     }
 
     return enable;
+  }
+
+  /** Whether "Chế độ Admin" is installed (SwiftDesk starts elevated through scheduled tasks). */
+  public static isWindowsAdminModeInstalled(): boolean {
+    if (process.platform !== 'win32') return false;
+    try {
+      execFileSync('schtasks', ['/query', '/tn', WIN_ADMIN_TASK_OPEN], { windowsHide: true, stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private static setWindowsRegistryAutoStart(
@@ -105,7 +129,7 @@ export class AutoStartManager {
   public static ensureWindowsShortcuts(): void {
     if (process.platform !== 'win32') return;
     const target = process.execPath;
-    const options: Electron.ShortcutDetails = {
+    let options: Electron.ShortcutDetails = {
       target,
       args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
       cwd: app.isPackaged ? path.dirname(target) : app.getAppPath(),
@@ -114,6 +138,26 @@ export class AutoStartManager {
       icon: target,
       iconIndex: 0,
     };
+    if (this.isWindowsAdminModeInstalled()) {
+      // Admin mode: shortcuts start the elevated copy through its task. A non-elevated launch could not
+      // reach the running elevated instance (Windows blocks the message), so it would do nothing.
+      // wscript runs schtasks without flashing a console window.
+      const launcher = path.join(app.getPath('userData'), 'open-swiftdesk-admin.vbs');
+      try {
+        fs.writeFileSync(
+          launcher,
+          `CreateObject("WScript.Shell").Run "schtasks.exe /run /tn ""${WIN_ADMIN_TASK_OPEN}""", 0, False\r\n`
+        );
+        options = {
+          ...options,
+          target: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'),
+          args: `"${launcher}"`,
+          cwd: app.getPath('userData'),
+        };
+      } catch (err) {
+        console.warn('[AutoStart] Could not write admin-mode launcher:', (err as Error).message);
+      }
+    }
 
     const startMenuLink = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'SwiftDesk.lnk');
     const desktopLink = path.join(app.getPath('desktop'), 'SwiftDesk.lnk');
@@ -128,7 +172,9 @@ export class AutoStartManager {
     };
 
     if (!write(startMenuLink)) console.warn(`[AutoStart] Could not write ${startMenuLink}`);
-    if (!fs.existsSync(desktopMarker)) {
+    if (fs.existsSync(desktopLink)) {
+      write(desktopLink);
+    } else if (!fs.existsSync(desktopMarker)) {
       if (write(desktopLink)) {
         fs.writeFileSync(desktopMarker, new Date().toISOString());
         console.log(`[AutoStart] Created Desktop shortcut ${desktopLink}`);
