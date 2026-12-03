@@ -5,6 +5,16 @@ import { InputHelperClient, DEFAULT_HELPER_SOCKET } from './input-helper-client'
 import { noteClipboardFromRemote } from './clipboard-watch';
 import { isSelfElevated, foregroundInputBlock } from './win-elevation';
 
+/** A display as the input service sees it: physical pixel bounds (Electron's screen isn't available there). */
+export interface ServiceDisplay {
+  id: string;
+  primary: boolean;
+  physical: { x: number; y: number; width: number; height: number };
+}
+
+/** Messages the main process forwards to the input service (see input-service.ts). */
+export type InputServiceMessage = { type: 'event'; event: RemoteInputEvent } | { type: 'release' };
+
 // Windows Mouse Flags
 const MOUSEEVENTF_LEFTDOWN = 0x0002;
 const MOUSEEVENTF_LEFTUP = 0x0004;
@@ -159,13 +169,22 @@ export class InputController {
   private keyInjectState: 'off' | 'idle' | 'armed' | 'stable' | 'disabled' = 'off';
   private keyInjectArmed = false;
 
+  // Windows: when set, input is injected by the separate input service process instead of this one
+  private remoteInjector: ((msg: InputServiceMessage) => void) | null = null;
+
   /**
    * @param loginWindow macOS pre-login instance (runs as root at the login screen).
-   * @param opts allowKeyInject: attempt the experimental login-window key path; crashGuardFile: marker.
+   * @param opts allowKeyInject: attempt the experimental login-window key path; crashGuardFile: marker;
+   *   displays: display list for a process without Electron's screen module (the input service).
    */
   constructor(
     private readonly loginWindow = false,
-    private readonly opts: { allowKeyInject?: boolean; crashGuardFile?: string; forceHelper?: boolean } = {}
+    private readonly opts: {
+      allowKeyInject?: boolean;
+      crashGuardFile?: string;
+      forceHelper?: boolean;
+      displays?: () => ServiceDisplay[];
+    } = {}
   ) {
     this.initNativeBindings();
     if (process.platform === 'darwin') {
@@ -370,6 +389,18 @@ export class InputController {
       } catch {}
     }
 
+    if (process.platform === 'win32' && this.opts.displays) {
+      const list = this.opts.displays();
+      const d = list.find((x) => x.id === String(displayId)) || list.find((x) => x.primary) || list[0];
+      if (d && d.physical.width > 0 && d.physical.height > 0) {
+        this.mouseBoundsSource = `phys ${d.physical.width}x${d.physical.height}`;
+        return {
+          x: Math.round(d.physical.x + clampedX * (d.physical.width - 1)),
+          y: Math.round(d.physical.y + clampedY * (d.physical.height - 1)),
+        };
+      }
+    }
+
     const displays = screen.getAllDisplays();
     let targetDisplay = screen.getPrimaryDisplay();
 
@@ -398,7 +429,23 @@ export class InputController {
     return { x: dipX, y: dipY };
   }
 
+  /**
+   * Windows: hand injection to the input service process (or back to this one with null). Clipboard
+   * events stay here, where Electron's clipboard module is.
+   */
+  public setRemoteInjector(injector: ((msg: InputServiceMessage) => void) | null): void {
+    this.remoteInjector = injector;
+  }
+
+  public hasRemoteInjector(): boolean {
+    return !!this.remoteInjector;
+  }
+
   public handleEvent(event: RemoteInputEvent, allowClipboard = true): void {
+    if (this.remoteInjector && event.type !== 'clipboard-set') {
+      this.remoteInjector({ type: 'event', event });
+      return;
+    }
     try {
       switch (event.type) {
         case 'mousemove': {
@@ -708,6 +755,7 @@ export class InputController {
   }
 
   public releaseAllInputs(): void {
+    this.remoteInjector?.({ type: 'release' });
     if (this.buttonsDown.left) this.mouseButton('left', false, this.lastMousePos.x, this.lastMousePos.y);
     if (this.buttonsDown.right) this.mouseButton('right', false, this.lastMousePos.x, this.lastMousePos.y);
     if (this.buttonsDown.middle) this.mouseButton('middle', false, this.lastMousePos.x, this.lastMousePos.y);

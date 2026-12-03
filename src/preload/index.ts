@@ -1,6 +1,18 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { RemoteInputEvent, SavedDevice } from '../shared/types';
 
+// Direct channel to the Windows input service (null until the main process sends one, and on macOS)
+let hostInputPort: MessagePort | null = null;
+ipcRenderer.on('host:input-port', (event) => {
+  hostInputPort?.close();
+  hostInputPort = event.ports[0] || null;
+  hostInputPort?.start();
+});
+ipcRenderer.on('host:input-port-closed', () => {
+  hostInputPort?.close();
+  hostInputPort = null; // fall back to the main process until a new port arrives
+});
+
 const api = {
   getBootstrap: () => ipcRenderer.invoke('app:get-bootstrap'),
   getNetworks: () => ipcRenderer.invoke('app:get-networks'),
@@ -35,8 +47,19 @@ const api = {
   },
 
   // High-speed fire-and-forget channels for Host WebRTC & Input
-  sendHostInputEvent: (ev: RemoteInputEvent) => ipcRenderer.send('host:input-event', ev),
-  releaseHostInputs: () => ipcRenderer.send('host:release-inputs'),
+  // Windows: viewer input goes straight to the input service process over its own port, never through
+  // the main process, whose thread a modal loop on SwiftDesk's own window can stall (see input-service.ts)
+  sendHostInputEvent: (ev: RemoteInputEvent) => {
+    if (hostInputPort) {
+      hostInputPort.postMessage(ev);
+      return;
+    }
+    ipcRenderer.send('host:input-event', ev);
+  },
+  releaseHostInputs: () => {
+    hostInputPort?.postMessage({ type: '__release' });
+    ipcRenderer.send('host:release-inputs');
+  },
   getInputDiagnostics: () => ipcRenderer.invoke('app:get-input-diagnostics'),
 
   // Windows keyboard pass-through (capture)

@@ -9,6 +9,10 @@ import {
   powerSaveBlocker,
   session,
   desktopCapturer,
+  screen,
+  utilityProcess,
+  MessageChannelMain,
+  UtilityProcess,
 } from 'electron';
 import { ConfigStore, generateRandomPassword } from './store';
 import { AutoStartManager } from './autostart';
@@ -55,6 +59,89 @@ let windowFocused = false;
 
 function refreshKeyboardCapture(): void {
   kbCapture?.setCapturing(captureEnabled && viewerOverlayOpen && windowFocused);
+}
+
+// --- Windows input service (see input-service.ts) ---
+// Remote input is injected by a utility process, fed straight from the host renderer over a
+// MessagePort, so a modal loop on SwiftDesk's own window (title-bar buttons, system menu) can't freeze it.
+let inputService: UtilityProcess | null = null;
+let inputServiceFailures = 0;
+let inputServiceDiagSeq = 0;
+const inputServiceDiagWaiters = new Map<number, (diag: Record<string, unknown> | null) => void>();
+
+function serviceDisplays() {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d) => ({
+    id: String(d.id),
+    primary: d.id === primaryId,
+    physical: screen.dipToScreenRect(null, d.bounds),
+  }));
+}
+
+function pushServiceDisplays(): void {
+  try {
+    inputService?.postMessage({ type: 'displays', displays: serviceDisplays() });
+  } catch {}
+}
+
+/** Gives the host renderer a fresh direct channel to the input service (on each page load / restart). */
+function connectInputPort(): void {
+  if (!inputService || !mainWindow || mainWindow.isDestroyed()) return;
+  const { port1, port2 } = new MessageChannelMain();
+  inputService.postMessage({ type: 'port' }, [port1]);
+  mainWindow.webContents.postMessage('host:input-port', null, [port2]);
+}
+
+function startInputService(): void {
+  if (process.platform !== 'win32' || isQuitting || inputService) return;
+  const child = utilityProcess.fork(path.join(__dirname, 'input-service.js'), [], {
+    serviceName: 'SwiftDesk Input',
+    stdio: 'pipe',
+  });
+  inputService = child;
+  child.stdout?.on('data', (d) => console.log(String(d).trimEnd()));
+  child.stderr?.on('data', (d) => console.error(`[InputService] ${String(d).trimEnd()}`));
+  child.on('spawn', () => {
+    pushServiceDisplays();
+    connectInputPort();
+    inputController.setRemoteInjector((msg) => child.postMessage(msg));
+  });
+  child.on('message', (msg: { type?: string; id?: number; text?: string; diag?: Record<string, unknown> }) => {
+    if (msg?.type === 'clipboard-set' && typeof msg.text === 'string') {
+      inputController.handleEvent({ type: 'clipboard-set', text: msg.text }, store.get().allowClipboardSync);
+      child.postMessage({ type: 'clipboard-done', id: msg.id });
+    } else if (msg?.type === 'diag' && typeof msg.id === 'number') {
+      inputServiceDiagWaiters.get(msg.id)?.(msg.diag || null);
+      inputServiceDiagWaiters.delete(msg.id);
+    }
+  });
+  child.on('exit', (code) => {
+    if (inputService !== child) return;
+    inputService = null;
+    inputController.setRemoteInjector(null); // inject from here again until the service is back
+    mainWindow?.webContents.send('host:input-port-closed');
+    if (isQuitting) return;
+    inputServiceFailures++;
+    console.warn(`[InputService] exited (code ${code}), failures=${inputServiceFailures}`);
+    // A service that keeps dying (e.g. native module won't load) is given up: main-thread injection
+    if (inputServiceFailures <= 5) setTimeout(startInputService, 1000 * inputServiceFailures);
+  });
+}
+
+function inputServiceDiagnostics(): Promise<Record<string, unknown> | null> {
+  if (!inputService) return Promise.resolve(null);
+  const id = ++inputServiceDiagSeq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      inputServiceDiagWaiters.delete(id);
+      resolve(null);
+    }, 400);
+    inputServiceDiagWaiters.set(id, (diag) => {
+      clearTimeout(timer);
+      resolve(diag);
+    });
+    inputService!.postMessage({ type: 'diag', id });
+  });
 }
 
 const isMultiInstanceAllowed = process.argv.includes('--multi-instance');
@@ -156,6 +243,8 @@ function createMainWindow(): void {
   // and the real public IPv6 — the only NAT-free direct path — is never offered to the peer.
   mainWindow.webContents.setWebRTCIPHandlingPolicy('default_public_and_private_interfaces');
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Each page load gets its own direct channel to the input service
+  mainWindow.webContents.on('did-finish-load', () => connectInputPort());
 
   // Renderer diagnostics ([HostWebRTC] / [ClientViewer] lines, warnings, errors) go to the log file too
   mainWindow.webContents.on('console-message', (_e, level, message) => {
@@ -240,7 +329,13 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('viewer:capture-available', () => !!kbCapture?.isAvailable());
 
-  ipcMain.handle('app:get-input-diagnostics', () => inputController.getDiagnostics());
+  ipcMain.handle('app:get-input-diagnostics', async () => {
+    const local = inputController.getDiagnostics();
+    if (!inputController.hasRemoteInjector()) return local;
+    // Key counters and mouse mapping live in the input service; elevation info is the same either way
+    const remote = await inputServiceDiagnostics();
+    return remote ? { ...local, ...remote, inputService: 'on' } : { ...local, inputService: 'no-reply' };
+  });
 
   // Host WebRTC signaling back to connected client (works for both WS and Cloud ID)
   ipcMain.on('host:signal-to-client', (_event, data: { sessionId: string; payload: Record<string, unknown> }) => {
@@ -506,6 +601,10 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
   createMainWindow();
+  startInputService();
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
+    screen.on(ev as any, () => pushServiceDisplays());
+  }
 
   if (isLoginWindowMode) {
     // Hand over to the user's own instance (started by their LaunchAgent) as soon as someone logs in.
@@ -563,6 +662,7 @@ app.on('before-quit', (e) => {
   }
   kbCapture?.dispose();
   hostClipboard?.setActive(false);
+  inputService?.kill();
   inputController?.dispose();
   const cleanup = Promise.all([signalingServer?.stop(), upnpMapper.releaseAll()]);
   Promise.race([cleanup, new Promise((r) => setTimeout(r, 2000))])
