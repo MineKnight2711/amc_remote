@@ -70,6 +70,7 @@ export class ConfigStore {
           viewerResolution: parsed.viewerResolution || 'window',
           viewerCursor: parsed.viewerCursor || 'dot',
           keyboardCapture: parsed.keyboardCapture !== undefined ? parsed.keyboardCapture : true,
+          gameMouseSensitivity: Number(parsed.gameMouseSensitivity) > 0 ? Number(parsed.gameMouseSensitivity) : 1,
           savedDevices: Array.isArray(parsed.savedDevices) ? parsed.savedDevices : [],
           trustedControllers: Array.isArray(parsed.trustedControllers) ? parsed.trustedControllers : [],
         };
@@ -95,6 +96,7 @@ export class ConfigStore {
       viewerResolution: 'window',
       viewerCursor: 'dot',
       keyboardCapture: true,
+      gameMouseSensitivity: 1,
       savedDevices: [],
       trustedControllers: [],
     };

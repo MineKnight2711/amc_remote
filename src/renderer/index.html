@@ -308,6 +308,10 @@
           <svg class="tb-ico" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
         </button>
 
+        <button id="btn-viewer-game" class="tb-icon-btn" title="Chế độ chơi game: khoá chuột vào màn hình để xoay camera trong game. Esc hoặc Ctrl+Alt để nhả chuột">
+          <svg class="tb-ico" viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01" /><path d="M17.3 5H6.7a4 4 0 0 0-3.96 3.43L2 14.6A3 3 0 0 0 7.4 16.9L9 15h6l1.6 1.9a3 3 0 0 0 5.4-2.3l-.74-6.17A4 4 0 0 0 17.3 5z" /></svg>
+        </button>
+
         <button id="btn-viewer-clipboard" class="tb-icon-btn" title="Clipboard của máy này tự đồng bộ sang máy đích khi bạn copy. Nhấn để gửi lại ngay">
           <svg class="tb-ico" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /></svg>
         </button>
@@ -323,6 +327,13 @@
             </button>
             <button id="btn-viewer-winkey" class="tb-menu-item">
               <span>Start / Spotlight</span><kbd id="kbd-winkey">Win</kbd>
+            </button>
+            <button id="btn-viewer-game-sens" class="tb-menu-item" title="Độ nhạy chuột khi xoay camera ở Chế độ game. Nhấn để đổi">
+              <span class="tb-menu-text">
+                Độ nhạy chuột (game)
+                <small>Tốc độ xoay camera ở Chế độ chơi game</small>
+              </span>
+              <kbd id="kbd-game-sens">1×</kbd>
             </button>
             <button id="btn-viewer-cursor" class="tb-menu-item" title="Nhấn để đổi kiểu con trỏ của máy này">
               <span class="tb-menu-text">
@@ -385,6 +396,7 @@
     <div id="viewer-stage" class="viewer-stage" tabindex="0">
       <video id="remote-video" class="remote-video" autoplay playsinline muted></video>
       <canvas id="remote-canvas" class="remote-video hidden"></canvas>
+      <div id="game-hint" class="game-hint">🎮 Bấm vào màn hình để điều khiển camera · <b>Esc</b> hoặc <b>Ctrl+Alt</b> để nhả chuột</div>
       <div id="viewer-loading" class="viewer-loading">
         <div class="spinner"></div>
         <div id="viewer-loading-text">Đang kết nối tới thiết bị từ xa...</div>

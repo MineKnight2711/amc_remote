@@ -46,6 +46,7 @@ export interface AppConfig {
   viewerResolution: string; // Max stream resolution: 'window' | 'display' | 'native' | 'WIDTHxHEIGHT'
   viewerCursor: 'dot' | 'arrow' | 'none'; // How the local cursor is drawn over the remote video
   keyboardCapture: boolean; // Windows: capture OS-reserved key combos (Win, Alt+Tab) for the remote
+  gameMouseSensitivity: number; // Game mode: multiplier on relative mouse motion (camera speed)
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
 }
@@ -70,6 +71,14 @@ export type RemoteInputEvent =
       seq?: number; // Monotonic pointer sequence, used to drop reordered DataChannel moves
     }
   | {
+      // Game mode: relative motion (pointer-locked viewer). Games read this as raw mouse input to turn
+      // the camera; an absolute cursor position never moves it. Deltas add up, so order doesn't matter.
+      type: 'mousemove-rel';
+      dx: number;
+      dy: number;
+      displayId?: string;
+    }
+  | {
       type: 'mousedown' | 'mouseup';
       button: 'left' | 'middle' | 'right';
       x: number;
@@ -77,6 +86,7 @@ export type RemoteInputEvent =
       displayId?: string;
       seq?: number;
       clickCount?: number; // 1 = single, 2 = second click of a double-click (MouseEvent.detail)
+      rel?: boolean; // game mode: press where the cursor is, without moving it to x / y
       ctrlKey?: boolean;
       shiftKey?: boolean;
       altKey?: boolean;

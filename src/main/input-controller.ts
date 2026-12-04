@@ -16,6 +16,9 @@ export interface ServiceDisplay {
 export type InputServiceMessage = { type: 'event'; event: RemoteInputEvent } | { type: 'release' };
 
 // Windows Mouse Flags
+const MOUSEEVENTF_MOVE = 0x0001; // relative unless MOUSEEVENTF_ABSOLUTE: what raw-input games read
+const INPUT_MOUSE = 0;
+const MAX_REL_DELTA = 4000; // per event, guards against a corrupt packet flinging the camera
 const MOUSEEVENTF_LEFTDOWN = 0x0002;
 const MOUSEEVENTF_LEFTUP = 0x0004;
 const MOUSEEVENTF_RIGHTDOWN = 0x0008;
@@ -35,6 +38,8 @@ const INPUT_KEYBOARD = 1;
 const kCGHIDEventTap = 0;
 // macOS only recognizes a double-click when the mouse events carry the click number in this field
 const kCGMouseEventClickState = 1;
+const kCGMouseEventDeltaX = 4;
+const kCGMouseEventDeltaY = 5;
 const DOUBLE_CLICK_MS = 500;
 const DOUBLE_CLICK_SLOP_PX = 5;
 // Login window keys are created from this event source (see keyboardEvent)
@@ -454,11 +459,16 @@ export class InputController {
           this.moveMouse(pt.x, pt.y);
           break;
         }
+        case 'mousemove-rel': {
+          this.moveMouseRelative(event.dx, event.dy);
+          break;
+        }
         case 'mousedown':
         case 'mouseup': {
-          const pt = this.resolveScreenCoordinates(event.x, event.y, event.displayId);
+          // Game mode presses where the cursor already is: warping it would jerk the camera
+          const pt = event.rel ? this.lastMousePos : this.resolveScreenCoordinates(event.x, event.y, event.displayId);
           this.lastMousePos = pt;
-          this.moveMouse(pt.x, pt.y);
+          if (!event.rel) this.moveMouse(pt.x, pt.y);
           const isDown = event.type === 'mousedown';
           const clickCount = this.resolveClickCount(event.button, isDown, pt, event.clickCount);
           this.mouseButton(event.button, isDown, pt.x, pt.y, event, clickCount);
@@ -497,7 +507,30 @@ export class InputController {
     }
   }
 
-  private moveMouse(x: number, y: number): void {
+  /**
+   * Relative motion for games: SendInput MOUSEEVENTF_MOVE without ABSOLUTE produces raw mouse deltas
+   * (WM_INPUT / DirectInput), which is what turns a game camera. SetCursorPos never does.
+   */
+  private moveMouseRelative(dx: number, dy: number): void {
+    const clamp = (v: number) => Math.max(-MAX_REL_DELTA, Math.min(MAX_REL_DELTA, Math.round(Number(v) || 0)));
+    const rx = clamp(dx);
+    const ry = clamp(dy);
+    if (rx === 0 && ry === 0) return;
+    if (process.platform === 'win32' && this.winSendInput) {
+      this.winSendInput(
+        1,
+        [{ type: INPUT_MOUSE, u: { mi: { dx: rx, dy: ry, mouseData: 0, dwFlags: MOUSEEVENTF_MOVE, time: 0, dwExtraInfo: 0 } } }],
+        this.winInputSize
+      );
+    } else if (process.platform === 'darwin') {
+      // Mac host: move from the last known position and carry the deltas, which Mac games read
+      const pt = { x: this.lastMousePos.x + rx, y: this.lastMousePos.y + ry };
+      this.lastMousePos = pt;
+      this.moveMouse(pt.x, pt.y, rx, ry);
+    }
+  }
+
+  private moveMouse(x: number, y: number, deltaX = 0, deltaY = 0): void {
     if (process.platform === 'win32' && this.winSetCursorPos) {
       this.winSetCursorPos(Math.round(x), Math.round(y));
     } else if (process.platform === 'darwin' && this.macCreateMouseEvent && this.macPostEvent && this.macCFRelease) {
@@ -515,6 +548,10 @@ export class InputController {
       }
       const ev = this.macCreateMouseEvent(null, eventType, { x, y }, btn);
       if (ev) {
+        if ((deltaX || deltaY) && this.macSetIntegerField) {
+          this.macSetIntegerField(ev, kCGMouseEventDeltaX, deltaX);
+          this.macSetIntegerField(ev, kCGMouseEventDeltaY, deltaY);
+        }
         this.macPostEvent(kCGHIDEventTap, ev);
         this.macCFRelease(ev);
       }

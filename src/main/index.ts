@@ -415,6 +415,7 @@ function registerIpcHandlers(): void {
     viewerResolution?: string;
     viewerCursor?: 'dot' | 'arrow' | 'none';
     keyboardCapture?: boolean;
+    gameMouseSensitivity?: number;
   }) => {
     const current = store.get();
     const portChanged = partial.listenPort !== undefined && partial.listenPort !== current.listenPort;

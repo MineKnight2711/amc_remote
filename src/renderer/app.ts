@@ -45,6 +45,7 @@
     viewerResolution: string;
     viewerCursor: 'dot' | 'arrow' | 'none';
     keyboardCapture: boolean;
+    gameMouseSensitivity: number;
     savedDevices: SavedDevice[];
     trustedControllers: TrustedController[];
   }
@@ -338,6 +339,9 @@
   const elBtnViewerCursor = document.getElementById('btn-viewer-cursor')!;
   const elBtnViewerCtrlC = document.getElementById('btn-viewer-ctrlc')!;
   const elBtnViewerCapture = document.getElementById('btn-viewer-capture')!;
+  const elBtnViewerGame = document.getElementById('btn-viewer-game')!;
+  const elBtnViewerGameSens = document.getElementById('btn-viewer-game-sens')!;
+  const elKbdGameSens = document.getElementById('kbd-game-sens')!;
   const elKbdCursor = document.getElementById('kbd-cursor')!;
   const elStatPath = document.getElementById('stat-path')!;
   const elViewerResSelect = document.getElementById('viewer-res-select') as HTMLSelectElement;
@@ -1592,6 +1596,7 @@
     activeRemotePlatform = String(hostInfo.platform || '');
     renderCtrlCmdToggle();
     renderCaptureToggle();
+    renderGameSensitivity();
     applyCursorMode();
     elViewerQualitySelect.value = quality;
     elViewerLoadingText.textContent = 'Đang thiết lập đường truyền P2P 60FPS độ phân giải gốc...';
@@ -1783,6 +1788,7 @@
     }
     elRemoteVideo.srcObject = null;
     elViewerOverlay.classList.add('hidden');
+    setGameMode(false);
     pushCaptureState(); // overlay closed: stop capturing
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
@@ -1926,6 +1932,7 @@
 
   window.addEventListener('mousemove', (e) => {
     if (elViewerOverlay.classList.contains('hidden')) return;
+    if (document.pointerLockElement) return; // game mode: relative motion only (see onGameMouseMove)
     // Outside the stage, keep tracking only while dragging with a button pressed on the stage
     if (!elViewerStage.contains(e.target as Node) && stageButtonsDown.size === 0) return;
     const coords = getNormalizedVideoCoords(e.clientX, e.clientY);
@@ -1951,6 +1958,25 @@
   elViewerStage.addEventListener('mousedown', (e) => {
     e.preventDefault();
     elViewerStage.focus();
+    if (gameMode && !isGamePointerLocked()) {
+      // This click only grabs the mouse: forwarding it would fire a shot or click a game menu
+      swallowMouseUpButton = e.button;
+      void lockGamePointer();
+      return;
+    }
+    if (isGamePointerLocked()) {
+      stageButtonsDown.add(e.button);
+      sendRemoteInput({
+        type: 'mousedown',
+        button: mapMouseButton(e.button),
+        x: lastMouseCoords.x,
+        y: lastMouseCoords.y,
+        rel: true,
+        clickCount: e.detail || 1,
+        ...remoteModifiers(e),
+      });
+      return;
+    }
     const coords = getNormalizedVideoCoords(e.clientX, e.clientY);
     if (!coords) return;
     stageButtonsDown.add(e.button);
@@ -1967,8 +1993,24 @@
 
   // Listen on window so releasing the button outside the stage never leaves it stuck down remotely
   window.addEventListener('mouseup', (e) => {
+    if (swallowMouseUpButton === e.button) {
+      swallowMouseUpButton = null;
+      return;
+    }
     if (!stageButtonsDown.delete(e.button)) return;
     e.preventDefault();
+    if (isGamePointerLocked()) {
+      sendRemoteInput({
+        type: 'mouseup',
+        button: mapMouseButton(e.button),
+        x: lastMouseCoords.x,
+        y: lastMouseCoords.y,
+        rel: true,
+        clickCount: e.detail || 1,
+        ...remoteModifiers(e),
+      });
+      return;
+    }
     const coords = getNormalizedVideoCoords(e.clientX, e.clientY) || lastMouseCoords;
     sendRemoteInput({
       type: 'mouseup',
@@ -1996,6 +2038,133 @@
     },
     { passive: false }
   );
+
+  // --- Game mode: pointer lock + relative mouse ---
+  // Games turn the camera from raw relative mouse motion and keep their own cursor pinned, so the
+  // absolute positions sent normally never move it. In game mode the stage locks the mouse (Pointer
+  // Lock: hidden, unbounded) and sends accumulated movementX/Y; the host injects them as relative
+  // SendInput moves. Esc or Ctrl+Alt releases the mouse; the Esc still reaches the game.
+  const GAME_SENSITIVITIES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+  let gameMode = false;
+  let gameRelX = 0; // motion not sent yet; fractions carry over so slow aiming isn't lost
+  let gameRelY = 0;
+  let gameFlushScheduled = false;
+  let lastGameSendAt = 0;
+  let gameUnlockRequested = false; // our own release (Ctrl+Alt, toggle off) vs the browser's Esc
+  let lastEscapeKeydownAt = 0;
+  let swallowMouseUpButton: number | null = null;
+
+  function isGamePointerLocked(): boolean {
+    return document.pointerLockElement === elViewerStage;
+  }
+
+  function gameSensitivity(): number {
+    return currentConfig?.gameMouseSensitivity || 1;
+  }
+
+  async function lockGamePointer(): Promise<void> {
+    if (isGamePointerLocked()) return;
+    const request = elViewerStage.requestPointerLock as (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+    try {
+      // Raw device motion (no OS pointer acceleration) where supported: aiming feels like a local mouse
+      await request.call(elViewerStage, { unadjustedMovement: true });
+    } catch {
+      try {
+        await request.call(elViewerStage);
+      } catch (err) {
+        console.warn('[Game] Pointer lock refused:', err);
+        showToast('Không khoá được chuột. Bấm vào màn hình để thử lại.', 'error');
+      }
+    }
+  }
+
+  function releaseGamePointer(): void {
+    if (!isGamePointerLocked()) return;
+    gameUnlockRequested = true;
+    document.exitPointerLock();
+  }
+
+  function flushGameMotion(): void {
+    gameFlushScheduled = false;
+    const dx = Math.trunc(gameRelX);
+    const dy = Math.trunc(gameRelY);
+    if (!dx && !dy) return;
+    gameRelX -= dx;
+    gameRelY -= dy;
+    lastGameSendAt = performance.now();
+    // Fast (unordered) channel: deltas add up in any order, and a late resend would only add lag
+    sendRemoteInput({ type: 'mousemove-rel', dx, dy }, true);
+  }
+
+  document.addEventListener('mousemove', (e) => {
+    if (!isGamePointerLocked()) return;
+    gameRelX += e.movementX * gameSensitivity();
+    gameRelY += e.movementY * gameSensitivity();
+    if (gameFlushScheduled) return;
+    const waitMs = MOUSE_MIN_INTERVAL_MS - (performance.now() - lastGameSendAt);
+    if (waitMs <= 0) {
+      flushGameMotion();
+    } else {
+      gameFlushScheduled = true;
+      window.setTimeout(flushGameMotion, waitMs);
+    }
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    const locked = isGamePointerLocked();
+    elViewerOverlay.classList.toggle('game-locked', locked);
+    if (locked) {
+      gameRelX = gameRelY = 0;
+      if (mouseSettleTimer) {
+        // A pending absolute "settle" move would warp the cursor and jerk the camera
+        clearTimeout(mouseSettleTimer);
+        mouseSettleTimer = null;
+      }
+      return;
+    }
+    // Buttons held when the lock ended: release them where they are
+    for (const button of [...stageButtonsDown]) {
+      sendRemoteInput({ type: 'mouseup', button: mapMouseButton(button), x: lastMouseCoords.x, y: lastMouseCoords.y, rel: true });
+    }
+    stageButtonsDown.clear();
+    const ours = gameUnlockRequested;
+    gameUnlockRequested = false;
+    // The browser released the lock on Esc without the page seeing that key: the game still gets it
+    if (gameMode && !ours && document.hasFocus() && performance.now() - lastEscapeKeydownAt > 300) {
+      sendRemoteKeyDown('Escape', 27, 'Escape');
+      sendRemoteKeyUp('Escape', 27, 'Escape');
+    }
+  });
+
+  function setGameMode(on: boolean): void {
+    gameMode = on;
+    elViewerOverlay.classList.toggle('game-mode', on);
+    elBtnViewerGame.classList.toggle('active', on);
+    if (!on) releaseGamePointer();
+  }
+
+  function renderGameSensitivity(): void {
+    elKbdGameSens.textContent = `${gameSensitivity()}×`;
+  }
+
+  elBtnViewerGame.addEventListener('click', () => {
+    setGameMode(!gameMode);
+    if (gameMode) {
+      showToast('Chế độ game: chuột được khoá vào màn hình để xoay camera. Esc hoặc Ctrl+Alt để nhả chuột.', 'info', 6000);
+      void lockGamePointer(); // this click is the user gesture pointer lock needs
+    } else {
+      showToast('Đã tắt Chế độ game', 'info');
+      elViewerStage.focus();
+    }
+  });
+
+  elBtnViewerGameSens.addEventListener('click', async () => {
+    const cur = gameSensitivity();
+    const next = GAME_SENSITIVITIES.find((v) => v > cur + 1e-6) ?? GAME_SENSITIVITIES[0];
+    const res = await swiftdesk.updateSettings({ gameMouseSensitivity: next });
+    if (res.config) currentConfig = res.config;
+    renderGameSensitivity(); // menu stays open so the change is visible
+  });
 
   // Keys held on the viewer; their keyup is never delivered if the OS steals focus mid-press
   // (Win key opens Start, Alt+Tab, Ctrl+Alt+Del...), so they're released explicitly on blur
@@ -2164,6 +2333,10 @@
       return;
     }
     e.preventDefault();
+    if (code === 'Escape') lastEscapeKeydownAt = performance.now();
+    if (isGamePointerLocked() && e.ctrlKey && e.altKey && MODIFIER_KEY_CODES.has(code)) {
+      releaseGamePointer(); // Ctrl+Alt: give the mouse back (like VMware); the keys still go through
+    }
     if (isLocallyComposedCharacter(e, code)) {
       keysSentAsText.add(code);
       sendKeyOrdered({ type: 'text', text: e.key });
@@ -2748,7 +2921,7 @@
   }
 
   window.addEventListener('mousemove', (e) => {
-    if (!isViewerFullscreen()) return;
+    if (!isViewerFullscreen() || document.pointerLockElement) return; // locked: clientY is frozen
     if (e.clientY <= TOOLBAR_REVEAL_EDGE_PX) {
       if (!toolbarRevealTimer) {
         toolbarRevealTimer = window.setTimeout(() => {

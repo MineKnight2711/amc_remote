@@ -67,6 +67,14 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 - **Muốn thấy đúng 2560×1440:** bấm **Toàn màn hình**. Toolbar tự ẩn để màn hình Mac chiếm trọn màn hình; đưa chuột sát mép trên để hiện lại. Ở chế độ cửa sổ, thanh tiêu đề + toolbar + taskbar chiếm chỗ nên khung xem luôn nhỏ hơn màn hình (vd 2218×1248 trên màn 2560×1440 scale 150%), và có viền đen hai bên do tỉ lệ khung khác 16:9.
 - **Chẩn đoán:** bấm vào thanh FPS/ping trên toolbar để copy một dòng thông tin (path P2P/Relay, FPS, helper=…, v.v.).
 
+### Chơi game (điều khiển camera)
+
+- Bấm nút **tay cầm 🎮** trên toolbar để bật **Chế độ game**: chuột được khoá vào màn hình máy đích và gửi chuyển động tương đối, nên xoay camera trong game được (chế độ thường chỉ rê con trỏ).
+- Nhả chuột: **Esc** (phím Esc vẫn được gửi vào game) hoặc **Ctrl+Alt**. Bấm vào màn hình để khoá lại — cú bấm đó không bị gửi vào game.
+- Độ nhạy camera: menu ⌨ → **Độ nhạy chuột (game)**, bấm để đổi (0,25× → 3×), được lưu lại.
+- Nên: để game ở chế độ **Borderless / Windowed fullscreen** (fullscreen độc quyền đôi khi không quay màn hình được), chọn chất lượng "Cân bằng" hoặc độ phân giải thấp hơn để giảm độ trễ, và bật **Chế độ Admin** trên máy Windows nếu game/launcher chạy quyền Admin.
+- Giới hạn: game có anti-cheat cấp kernel (Valorant, một số game online) có thể bỏ qua chuột/phím giả lập.
+
 ## 3. Các vấn đề / việc cần xử lý về sau
 
 - **Cấp lại quyền helper sau khi build lại:** helper ký ad-hoc, mỗi lần `npm run mac:helper` (biên dịch lại) đổi chữ ký → quyền trong "Device Control and Data Access" có thể mất → phải xoá dòng cũ và **thêm + bật lại**. (Hướng giải quyết lâu dài: ký bằng Developer ID để quyền giữ nguyên qua các bản build.)

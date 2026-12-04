@@ -1438,3 +1438,30 @@ body {
     box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
   }
 }
+
+/* Game mode: waiting for the click that locks the mouse */
+.game-hint {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(13, 19, 32, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 5;
+  white-space: nowrap;
+}
+
+.viewer-overlay.game-mode:not(.game-locked) .game-hint {
+  display: block;
+}
+
+.tb-icon-btn#btn-viewer-game.active {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+}
