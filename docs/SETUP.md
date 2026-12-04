@@ -71,7 +71,9 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 
 - Bấm nút **tay cầm 🎮** trên toolbar để bật **Chế độ game**: chuột được khoá vào màn hình máy đích và gửi chuyển động tương đối, nên xoay camera trong game được (chế độ thường chỉ rê con trỏ).
 - Nhả chuột: **Esc** (phím Esc vẫn được gửi vào game) hoặc **Ctrl+Alt**. Bấm vào màn hình để khoá lại — cú bấm đó không bị gửi vào game.
-- Độ nhạy camera: menu ⌨ → **Độ nhạy chuột (game)**, bấm để đổi (0,25× → 3×), được lưu lại.
+- Độ nhạy camera: **Ctrl+Shift+=** / **Ctrl+Shift+−** ngay trong game (không cần nhả chuột), hoặc menu ⌨ → **Độ nhạy chuột (game)**. Dải 0,25× → 8×, được lưu lại. 1× đã quy đổi theo mật độ điểm ảnh màn hình máy điều khiển (Retina không còn bị chậm một nửa).
+- Khi bật Chế độ game, máy đích chuyển sang ưu tiên **giữ khung hình** thay vì giữ độ nét chữ, để camera mượt hơn.
+- Trong lúc có người điều khiển, mọi tiến trình SwiftDesk trên máy đích chạy ở độ ưu tiên **Above Normal**, để game không chiếm hết CPU của khâu quay/mã hoá hình. Nếu bạn cài Chế độ Admin trước bản này, chạy lại `npm run win:admin` một lần để task cũng chạy ở mức Normal.
 - Nên: để game ở chế độ **Borderless / Windowed fullscreen** (fullscreen độc quyền đôi khi không quay màn hình được), chọn chất lượng "Cân bằng" hoặc độ phân giải thấp hơn để giảm độ trễ, và bật **Chế độ Admin** trên máy Windows nếu game/launcher chạy quyền Admin.
 - Giới hạn: game có anti-cheat cấp kernel (Valorant, một số game online) có thể bỏ qua chuột/phím giả lập.
 

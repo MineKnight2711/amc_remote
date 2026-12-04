@@ -675,6 +675,7 @@ export class HostSignalingServer {
       case 'webrtc-ice':
       case 'switch-display':
       case 'change-quality':
+      case 'game-mode':
       case 'request-frame-relay':
       case 'frame-ack': {
         this.notifyRenderer('host:signal-from-client', {

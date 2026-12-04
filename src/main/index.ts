@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { execFile } from 'child_process';
 import {
   app,
@@ -540,6 +541,49 @@ let lastSessionCount = 0;
  * While someone is connected keep the host's display on, and wake it when a session starts:
  * a sleeping display streams black, and a locked Mac couldn't be unlocked remotely.
  */
+// --- Process priority while streaming ---
+// Capture + encode compete with whatever runs on the host, e.g. a game holding the GPU at 99%. Started
+// by Task Scheduler (admin mode) every SwiftDesk process ran Below Normal, so a game starved capture
+// and encode down to ~32 FPS. While someone is connected, all SwiftDesk processes run Above Normal;
+// otherwise Normal. Child processes start later (renderer, input service, capture), so it's re-applied.
+let streamingPriorityTimer: NodeJS.Timeout | null = null;
+const raisedPriorityPids = new Set<number>();
+
+function applyProcessPriority(streaming: boolean): void {
+  // os priorities: a lower number is a higher priority (ABOVE_NORMAL -7, NORMAL 0, BELOW_NORMAL 10)
+  const { PRIORITY_ABOVE_NORMAL, PRIORITY_NORMAL } = os.constants.priority;
+  const pids = new Set<number>([process.pid]);
+  try {
+    for (const m of app.getAppMetrics()) pids.add(m.pid);
+  } catch {}
+  for (const pid of pids) {
+    try {
+      const current = os.getPriority(pid);
+      if (streaming) {
+        if (current > PRIORITY_ABOVE_NORMAL) {
+          os.setPriority(pid, PRIORITY_ABOVE_NORMAL);
+          raisedPriorityPids.add(pid);
+        }
+      } else if (raisedPriorityPids.has(pid) || current > PRIORITY_NORMAL) {
+        // Back to Normal: what we raised, and anything started Below Normal. Chromium's own choices
+        // (its GPU process runs Above Normal) are left alone.
+        os.setPriority(pid, PRIORITY_NORMAL);
+        raisedPriorityPids.delete(pid);
+      }
+    } catch {}
+  }
+}
+
+function setStreamingPriority(streaming: boolean): void {
+  applyProcessPriority(streaming);
+  if (streaming && !streamingPriorityTimer) {
+    streamingPriorityTimer = setInterval(() => applyProcessPriority(true), 15_000);
+  } else if (!streaming && streamingPriorityTimer) {
+    clearInterval(streamingPriorityTimer);
+    streamingPriorityTimer = null;
+  }
+}
+
 function onSessionsChanged(): void {
   trayManager?.refreshMenu();
   const count = signalingServer.getActiveSessions().length;
@@ -555,9 +599,11 @@ function onSessionsChanged(): void {
   }
   lastSessionCount = count;
   refreshHostClipboardWatch();
+  setStreamingPriority(count > 0);
 }
 
 app.whenReady().then(async () => {
+  applyProcessPriority(false); // a Task Scheduler start is Below Normal: back to Normal right away
   if (!hasInstanceLock) return; // another SwiftDesk already runs; it was notified, we are quitting
   const logPath = initFileLogger();
   console.log(`[Main] Writing log to ${logPath}`);

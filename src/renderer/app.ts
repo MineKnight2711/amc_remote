@@ -90,6 +90,7 @@
     lastPointerSeq: number;
     statsTimer: number | null;
     maxResolution: MaxResolution | null;
+    gameMode?: boolean; // viewer is in game mode: favour frame rate and latency over sharpness
   }
 
   interface MaxResolution {
@@ -666,9 +667,11 @@
    * decides what WebRTC sacrifices under CPU/bandwidth pressure:
    * 'detail' keeps native resolution (drops FPS), 'motion' keeps FPS (drops resolution).
    */
-  function applyContentHint(track: MediaStreamTrack, quality: 'ultra' | 'balanced' | 'low'): void {
+  function applyContentHint(track: MediaStreamTrack, quality: 'ultra' | 'balanced' | 'low', gameMode = false): void {
     if ('contentHint' in track) {
-      track.contentHint = quality === 'ultra' ? 'detail' : 'motion';
+      // 'detail' keeps resolution and drops frames under load (text stays sharp); a game needs the
+      // opposite, and 'motion' also takes libvpx out of its slower screen-content mode
+      track.contentHint = gameMode || quality !== 'ultra' ? 'motion' : 'detail';
     }
   }
 
@@ -739,7 +742,7 @@
         low: 3_500_000, // 3.5 Mbps
       };
       params.encodings[0].maxBitrate = bitrateMap[peer.quality] || 20_000_000;
-      params.encodings[0].maxFramerate = peer.quality === 'low' ? 30 : 60;
+      params.encodings[0].maxFramerate = peer.quality === 'low' && !peer.gameMode ? 30 : 60;
       params.encodings[0].scaleResolutionDownBy = resolutionScale(
         peer.stream?.getVideoTracks()[0],
         peer.maxResolution
@@ -1034,9 +1037,13 @@
         try {
           const stats = await pc.getStats();
           let bweKbps = 0;
+          let captureFps = 0; // frames the screen capturer delivers, before the encoder
           stats.forEach((r: any) => {
             if (r.type === 'candidate-pair' && r.nominated && r.availableOutgoingBitrate) {
               bweKbps = Math.round(r.availableOutgoingBitrate / 1000);
+            }
+            if (r.type === 'media-source' && r.kind === 'video' && r.framesPerSecond) {
+              captureFps = Math.round(r.framesPerSecond);
             }
           });
           const coalesced = hostInputPump.takeCoalesced();
@@ -1046,8 +1053,9 @@
             const src = peerSession.stream?.getVideoTracks()[0]?.getSettings();
             if (Date.now() - hostSessionStartedAt < HEALTH_LOG_WINDOW_MS) {
               console.log(
-                `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} ${r.frameWidth}x${r.frameHeight} ` +
-                  `limit=${r.qualityLimitationReason} bwe=${bweKbps}kbps coalesced=${coalesced} ` +
+                `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} capture=${captureFps} ${r.frameWidth}x${r.frameHeight} ` +
+                  `limit=${r.qualityLimitationReason} bwe=${bweKbps}kbps game=${peerSession.gameMode ? 1 : 0} ` +
+                  `encode=${r.framesEncoded ? ((r.totalEncodeTime / r.framesEncoded) * 1000).toFixed(1) : '?'}ms coalesced=${coalesced} ` +
                   formatInputDiagnostics(input)
               );
             }
@@ -1157,9 +1165,15 @@
       peer.quality = msg.quality;
       const track = peer.stream?.getVideoTracks()[0];
       if (track) {
-        applyContentHint(track, msg.quality);
+        applyContentHint(track, msg.quality, peer.gameMode);
       }
       await tuneSenderEncoding(peer);
+    } else if (msg.type === 'game-mode') {
+      peer.gameMode = !!msg.on;
+      const track = peer.stream?.getVideoTracks()[0];
+      if (track) applyContentHint(track, peer.quality, peer.gameMode);
+      await tuneSenderEncoding(peer);
+      console.log(`[HostWebRTC] ${msg.sessionId} game mode ${peer.gameMode ? 'on' : 'off'}`);
     } else if (msg.type === 'change-resolution') {
       peer.maxResolution = msg.maxResolution || null;
       peer.relayLastDataUrl = '';
@@ -2202,7 +2216,7 @@
   // absolute positions sent normally never move it. In game mode the stage locks the mouse (Pointer
   // Lock: hidden, unbounded) and sends accumulated movementX/Y; the host injects them as relative
   // SendInput moves. Esc or Ctrl+Alt releases the mouse; the Esc still reaches the game.
-  const GAME_SENSITIVITIES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+  const GAME_SENSITIVITIES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
   let gameMode = false;
   let gameRelX = 0; // motion not sent yet; fractions carry over so slow aiming isn't lost
   let gameRelY = 0;
@@ -2211,6 +2225,10 @@
   let gameUnlockRequested = false; // our own release (Ctrl+Alt, toggle off) vs the browser's Esc
   let lastEscapeKeydownAt = 0;
   let swallowMouseUpButton: number | null = null;
+  // Whether the lock delivers raw device motion (unadjustedMovement). Otherwise movementX is in CSS
+  // pixels after the OS pointer curve: scaled by devicePixelRatio to physical pixels, the unit a mouse
+  // on the host itself would report, so 1× isn't half speed on a Retina Mac.
+  let gameRawMouse = false;
 
   function isGamePointerLocked(): boolean {
     return document.pointerLockElement === elViewerStage;
@@ -2226,9 +2244,11 @@
     try {
       // Raw device motion (no OS pointer acceleration) where supported: aiming feels like a local mouse
       await request.call(elViewerStage, { unadjustedMovement: true });
+      gameRawMouse = true;
     } catch {
       try {
         await request.call(elViewerStage);
+        gameRawMouse = false;
       } catch (err) {
         console.warn('[Game] Pointer lock refused:', err);
         showToast('Không khoá được chuột. Bấm vào màn hình để thử lại.', 'error');
@@ -2256,8 +2276,9 @@
 
   document.addEventListener('mousemove', (e) => {
     if (!isGamePointerLocked()) return;
-    gameRelX += e.movementX * gameSensitivity();
-    gameRelY += e.movementY * gameSensitivity();
+    const scale = gameSensitivity() * (gameRawMouse ? 1 : window.devicePixelRatio || 1);
+    gameRelX += e.movementX * scale;
+    gameRelY += e.movementY * scale;
     if (gameFlushScheduled) return;
     const waitMs = MOUSE_MIN_INTERVAL_MS - (performance.now() - lastGameSendAt);
     if (waitMs <= 0) {
@@ -2295,10 +2316,13 @@
   });
 
   function setGameMode(on: boolean): void {
+    const changed = gameMode !== on;
     gameMode = on;
     elViewerOverlay.classList.toggle('game-mode', on);
     elBtnViewerGame.classList.toggle('active', on);
     if (!on) releaseGamePointer();
+    // Host switches to its game profile (frame rate over sharpness)
+    if (changed && sessionEstablished) sendClientSignaling({ type: 'game-mode', on });
   }
 
   function renderGameSensitivity(): void {
@@ -2316,12 +2340,27 @@
     }
   });
 
-  elBtnViewerGameSens.addEventListener('click', async () => {
-    const cur = gameSensitivity();
-    const next = GAME_SENSITIVITIES.find((v) => v > cur + 1e-6) ?? GAME_SENSITIVITIES[0];
-    const res = await swiftdesk.updateSettings({ gameMouseSensitivity: next });
+  async function setGameSensitivity(value: number): Promise<void> {
+    const res = await swiftdesk.updateSettings({ gameMouseSensitivity: value });
     if (res.config) currentConfig = res.config;
-    renderGameSensitivity(); // menu stays open so the change is visible
+    renderGameSensitivity();
+  }
+
+  /** Ctrl+Shift+= / Ctrl+Shift+- while playing: one step faster / slower, without leaving the game. */
+  function stepGameSensitivity(direction: 1 | -1): void {
+    const cur = gameSensitivity();
+    const next =
+      direction > 0
+        ? GAME_SENSITIVITIES.find((v) => v > cur + 1e-6) ?? GAME_SENSITIVITIES[GAME_SENSITIVITIES.length - 1]
+        : [...GAME_SENSITIVITIES].reverse().find((v) => v < cur - 1e-6) ?? GAME_SENSITIVITIES[0];
+    void setGameSensitivity(next);
+    showToast(`Độ nhạy camera: ${next}×`, 'info', 1500);
+  }
+
+  elBtnViewerGameSens.addEventListener('click', () => {
+    const cur = gameSensitivity();
+    // menu stays open so the change is visible
+    void setGameSensitivity(GAME_SENSITIVITIES.find((v) => v > cur + 1e-6) ?? GAME_SENSITIVITIES[0]);
   });
 
   // Keys held on the viewer; their keyup is never delivered if the OS steals focus mid-press
@@ -2492,6 +2531,17 @@
     }
     e.preventDefault();
     if (code === 'Escape') lastEscapeKeydownAt = performance.now();
+    if (
+      isGamePointerLocked() &&
+      e.ctrlKey &&
+      e.shiftKey &&
+      !e.altKey &&
+      (code === 'Equal' || code === 'NumpadAdd' || code === 'Minus' || code === 'NumpadSubtract')
+    ) {
+      stepGameSensitivity(code === 'Equal' || code === 'NumpadAdd' ? 1 : -1);
+      keysSentAsText.add(code); // reuse: its keyup must not reach the game either
+      return;
+    }
     if (isGamePointerLocked() && e.ctrlKey && e.altKey && MODIFIER_KEY_CODES.has(code)) {
       releaseGamePointer(); // Ctrl+Alt: give the mouse back (like VMware); the keys still go through
     }

@@ -83,7 +83,8 @@ if (-not (Test-Path $Electron)) {
 
 $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel
+  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel -Priority 4
+# Priority 4 = Normal. The default (7, Below Normal) let a running game starve capture and encoding.
 
 # At logon: starts hidden in the tray, like the normal autostart entry it replaces
 $logonAction = New-ScheduledTaskAction -Execute $Electron -Argument "`"$Repo`" --autostart" -WorkingDirectory $Repo
