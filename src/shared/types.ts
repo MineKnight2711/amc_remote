@@ -1,4 +1,5 @@
-export type QualityPreset = 'ultra' | 'balanced' | 'low';
+// ultimate: 120 FPS / lowest latency (≤1080p, needs a strong link); ultra: sharpest at 60 FPS
+export type QualityPreset = 'ultimate' | 'ultra' | 'balanced' | 'low';
 
 export interface NetworkInterfaceInfo {
   name: string;

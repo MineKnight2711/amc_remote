@@ -25,7 +25,8 @@ import { UpnpPortMapper } from './upnp';
 import { KeyboardCapture } from './keyboard-capture';
 import { HostClipboardWatcher, clipboardChangeToken } from './clipboard-watch';
 import { initFileLogger, writeLine } from './logger';
-import { RemoteInputEvent, SavedDevice } from '../shared/types';
+import { QualityPreset, RemoteInputEvent, SavedDevice } from '../shared/types';
+import { setProcessPowerThrottling } from './win-power';
 
 // Set standalone App Name & Bundle ID for macOS TCC & Windows
 app.setName('SwiftDesk');
@@ -41,6 +42,10 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Show each remote frame as soon as it's decoded (what cloud gaming does) instead of holding it in a
+// smoothing jitter buffer. Measured on 1080p: frame-ready latency ~100 ms -> ~17 ms. The cost is that
+// network jitter shows as uneven frame pacing rather than as added delay.
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/');
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
@@ -452,7 +457,7 @@ function registerIpcHandlers(): void {
     listenPort?: number;
     autoStart?: boolean;
     minimizeToTray?: boolean;
-    defaultQuality?: 'ultra' | 'balanced' | 'low';
+    defaultQuality?: QualityPreset;
     allowClipboardSync?: boolean;
     mapCtrlToCmd?: boolean;
     viewerResolution?: string;
@@ -584,6 +589,7 @@ let lastSessionCount = 0;
 // otherwise Normal. Child processes start later (renderer, input service, capture), so it's re-applied.
 let streamingPriorityTimer: NodeJS.Timeout | null = null;
 const raisedPriorityPids = new Set<number>();
+const fullSpeedPids = new Set<number>();
 
 function applyProcessPriority(streaming: boolean): void {
   // os priorities: a lower number is a higher priority (ABOVE_NORMAL -7, NORMAL 0, BELOW_NORMAL 10)
@@ -593,6 +599,15 @@ function applyProcessPriority(streaming: boolean): void {
     for (const m of app.getAppMetrics()) pids.add(m.pid);
   } catch {}
   for (const pid of pids) {
+    // Windows: also keep the processes off EcoQoS / timer throttling (see win-power.ts)
+    if (process.platform === 'win32') {
+      if (streaming && !fullSpeedPids.has(pid)) {
+        if (setProcessPowerThrottling(pid, true)) fullSpeedPids.add(pid);
+      } else if (!streaming && fullSpeedPids.has(pid)) {
+        setProcessPowerThrottling(pid, false);
+        fullSpeedPids.delete(pid);
+      }
+    }
     try {
       const current = os.getPriority(pid);
       if (streaming) {
@@ -608,6 +623,7 @@ function applyProcessPriority(streaming: boolean): void {
       }
     } catch {}
   }
+  if (!streaming) fullSpeedPids.clear(); // processes that have exited
 }
 
 function setStreamingPriority(streaming: boolean): void {

@@ -60,7 +60,7 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 
 ## 2. Dùng app
 
-Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LAN), **Kết nối** (nhập Mã ID/IP, chọn chất lượng ⚡/⚖/🍃) và **Thiết bị của bạn** (bấm vào thẻ để kết nối 1 chạm, rê chuột vào thẻ để đổi tên/xoá). Cài đặt nằm ở nút **⚙**, mọi giải thích nằm ở nút **?** (Hướng dẫn sử dụng, có ô tìm kiếm); dấu **?** nhỏ trên mỗi khối mở đúng mục liên quan.
+Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LAN), **Kết nối** (nhập Mã ID/IP, chọn chất lượng 🚀/⚡/⚖/🍃) và **Thiết bị của bạn** (bấm vào thẻ để kết nối 1 chạm, rê chuột vào thẻ để đổi tên/xoá). Cài đặt nằm ở nút **⚙**, mọi giải thích nằm ở nút **?** (Hướng dẫn sử dụng, có ô tìm kiếm); dấu **?** nhỏ trên mỗi khối mở đúng mục liên quan.
 
 ### Khi điều khiển Mac từ Windows
 
@@ -72,10 +72,19 @@ Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LA
 - **Muốn thấy đúng 2560×1440:** bấm **Toàn màn hình**. Toolbar tự ẩn để màn hình Mac chiếm trọn màn hình; đưa chuột sát mép trên để hiện lại. Ở chế độ cửa sổ, thanh tiêu đề + toolbar + taskbar chiếm chỗ nên khung xem luôn nhỏ hơn màn hình (vd 2218×1248 trên màn 2560×1440 scale 150%), và có viền đen hai bên do tỉ lệ khung khác 16:9.
 - **Chẩn đoán:** bấm vào thanh FPS/ping trên toolbar để copy một dòng thông tin (path P2P/Relay, FPS, helper=…, v.v.).
 
+### Chất lượng hình: 🚀 Ultimate / ⚡ Ultra / ⚖ Cân bằng / 🍃 Tiết kiệm
+
+- **🚀 Ultimate** (cho game, mạng dây nhanh): quay màn hình 120 FPS, codec VP8, tối đa ~1080p (2560×1440 được thu về 1920×1080), bitrate tối đa 25 Mbps, gói tin hình được ưu tiên. Bitrate cao hơn không có lợi dù mạng 1 Gbps: đo 1080p chuyển động toàn màn hình, 25 Mbps ≈ 110 FPS / trễ ~24 ms, còn 60 Mbps chỉ 96 FPS / ~38 ms vì bộ mã hoá CPU phải xử lý nhiều dữ liệu hơn. Cần **cả hai máy cập nhật bản này** (máy đích bản cũ không biết Ultimate) và màn hình máy đích chạy **≥120 Hz** (màn 60 Hz chỉ cho 60 khung/giây). Bộ mã hoá chạy bằng CPU (Electron không mã hoá bằng GPU) nên FPS thực tế phụ thuộc CPU máy đích: Legion i9-14900HX đạt ~90–115 FPS tuỳ máy đang bận game tới đâu.
+- **⚡ Ultra**: 60 FPS, VP9, độ phân giải gốc, 25 Mbps — chữ nét nhất (làm việc, đọc code).
+- **⚖ Cân bằng**: 60 FPS, 10 Mbps. **🍃 Tiết kiệm**: 30 FPS, ≤1080p, 3,5 Mbps.
+- Đổi chất lượng ngay trong phiên (ô chọn trên toolbar): máy đích tự quay lại màn hình ở FPS mới và đổi codec mà không ngắt kết nối.
+- Mọi chế độ: máy xem hiện khung hình ngay khi giải mã xong (không giữ thêm trong bộ đệm chống giật — bớt ~75 ms độ trễ); trên Windows, trong lúc stream SwiftDesk xin Windows không đưa tiến trình về chế độ tiết kiệm điện EcoQoS (lõi E, hẹn giờ thô) — thêm ~20% FPS; chuột gửi theo tần số thật của chuột (`pointerrawupdate`) thay vì theo khung hình màn hình.
+
 ### Chơi game (điều khiển camera)
 
 - Bấm nút **tay cầm 🎮** trên toolbar để bật **Chế độ game**: chuột được khoá vào màn hình máy đích và gửi chuyển động tương đối, nên xoay camera trong game được (chế độ thường chỉ rê con trỏ).
-- Nhả chuột: **Esc** (phím Esc vẫn được gửi vào game) hoặc **Ctrl+Alt**. Bấm vào màn hình để khoá lại — cú bấm đó không bị gửi vào game.
+- Chỉ có khi máy đích là **Windows** (Mac → Win, Win → Win). Khi điều khiển máy Mac, nút 🎮 và mục độ nhạy được ẩn.
+- Nhả chuột: **Esc** (phím Esc vẫn được gửi vào game) hoặc **Ctrl+Alt**. Bấm vào màn hình để khoá lại — cú bấm đó không bị gửi vào game. Trên máy điều khiển Windows, hai phím này vẫn nhả chuột khi "bắt phím hệ thống" đang bật (trước đây bộ bắt phím nuốt mất, chuột bị kẹt trong cửa sổ).
 - Độ nhạy camera: **Ctrl+Shift+=** / **Ctrl+Shift+−** ngay trong game (không cần nhả chuột), hoặc menu ⌨ → **Độ nhạy chuột (game)**. Dải 0,25× → 8×, được lưu lại. 1× đã quy đổi theo mật độ điểm ảnh màn hình máy điều khiển (Retina không còn bị chậm một nửa).
 - Khi bật Chế độ game, máy đích chuyển sang ưu tiên **giữ khung hình** thay vì giữ độ nét chữ, để camera mượt hơn.
 - Trong lúc có người điều khiển, mọi tiến trình SwiftDesk trên máy đích chạy ở độ ưu tiên **Above Normal**, để game không chiếm hết CPU của khâu quay/mã hoá hình. Nếu bạn cài Chế độ Admin trước bản này, chạy lại `npm run win:admin` một lần để task cũng chạy ở mức Normal.
@@ -95,7 +104,7 @@ Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LA
 
 ## 4. Kiến trúc (tóm tắt)
 
-- Truyền hình: WebRTC P2P (codec VP9), tự hạ xuống Relay (JPEG qua MQTT) khi P2P fail.
+- Truyền hình: WebRTC P2P (codec VP9; Ultimate: VP8 120 FPS), tự hạ xuống Relay (JPEG qua MQTT) khi P2P fail.
 - Kết nối: Mã ID 9 số qua MQTT broker công cộng (không cần VPN), hoặc IP LAN trực tiếp.
 - Input: `src/main/input-controller.ts` (koffi FFI → user32 trên Windows, CoreGraphics trên macOS).
 - Bắt bàn phím Windows: `src/main/keyboard-capture.ts` (SetWindowsHookEx WH_KEYBOARD_LL).

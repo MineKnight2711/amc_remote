@@ -1,6 +1,16 @@
 /// <reference lib="dom" />
 
 (() => {
+  // ultimate: 120 FPS / lowest latency (≤1080p, needs a strong link); ultra: sharpest at 60 FPS
+  type Quality = 'ultimate' | 'ultra' | 'balanced' | 'low';
+  const QUALITIES: readonly Quality[] = ['ultimate', 'ultra', 'balanced', 'low'];
+  const QUALITY_LABEL: Record<Quality, string> = {
+    ultimate: 'Ultimate · 120 FPS, độ trễ thấp nhất',
+    ultra: 'Ultra · 60 FPS, nét nhất',
+    balanced: 'Cân bằng · 60 FPS',
+    low: 'Tiết kiệm · 30 FPS',
+  };
+
   interface NetworkInterfaceInfo {
     name: string;
     address: string;
@@ -39,7 +49,7 @@
     password: string;
     autoStart: boolean;
     minimizeToTray: boolean;
-    defaultQuality: 'ultra' | 'balanced' | 'low';
+    defaultQuality: Quality;
     allowClipboardSync: boolean;
     mapCtrlToCmd: boolean;
     viewerResolution: string;
@@ -79,7 +89,8 @@
     pendingIce: RTCIceCandidateInit[];
     remoteDescSet: boolean;
     activeDisplayId: string;
-    quality: 'ultra' | 'balanced' | 'low';
+    sourceId: string; // desktop capture source being streamed
+    quality: Quality;
     frameRelayTimer: number | null;
     relayInFlight: number;
     relayLastAckAt: number;
@@ -111,7 +122,7 @@
   let clientPendingIce: RTCIceCandidateInit[] = [];
   let clientRemoteDescSet = false;
   let clientUsedPassword = '';
-  let clientQuality: 'ultra' | 'balanced' | 'low' = 'ultra';
+  let clientQuality: Quality = 'ultra';
   let clientConnectTimer: number | null = null;
   let clientWebRtcFallbackTimer: number | null = null;
   let clientHasWebRtcVideo = false;
@@ -271,19 +282,30 @@
    * (12–25 Mbps start/max bitrate instead of WebRTC's default 300 kbps ramp-up).
    * The sender reads these from the REMOTE description, so only the host applies it to the answer.
    */
-  function boostSdpVideoBitrate(sdp: string, quality: 'ultra' | 'balanced' | 'low'): string {
-    const startKbps = quality === 'ultra' ? 12000 : quality === 'balanced' ? 6000 : 2500;
-    const maxKbps = quality === 'ultra' ? 25000 : quality === 'balanced' ? 10000 : 4000;
+  function boostSdpVideoBitrate(sdp: string, quality: Quality): string {
     // A high floor forces congestion + packet loss on slower links, which collapses FPS
-    const minKbps = quality === 'ultra' ? 1000 : quality === 'balanced' ? 600 : 300;
+    const { minKbps, startKbps, maxKbps } = QUALITY_PROFILES[quality];
 
-    return sdp
-      .split('\r\n')
-      .map((line) => {
-        if (line.startsWith('a=fmtp:') && !line.includes('x-google-max-bitrate')) {
-          return `${line};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`;
-        }
-        return line;
+    const boost = `x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`;
+    const lines = sdp.split('\r\n');
+    // Payload types of the real video codecs (not RTX / RED / FEC)
+    const codecPts = new Set<string>();
+    for (const line of lines) {
+      const m = /^a=rtpmap:(\d+) (VP8|VP9|AV1|H264|H265)\//i.exec(line);
+      if (m) codecPts.add(m[1]);
+    }
+    const hasFmtp = new Set<string>();
+    const boosted = lines.map((line) => {
+      const m = /^a=fmtp:(\d+) /.exec(line);
+      if (!m || !codecPts.has(m[1])) return line;
+      hasFmtp.add(m[1]);
+      return line.includes('x-google-max-bitrate') ? line : `${line};${boost}`;
+    });
+    // VP8 has no fmtp line of its own: without one it would start at WebRTC's 300 kbps and crawl up
+    return boosted
+      .flatMap((line) => {
+        const m = /^a=rtpmap:(\d+) /.exec(line);
+        return m && codecPts.has(m[1]) && !hasFmtp.has(m[1]) ? [line, `a=fmtp:${m[1]} ${boost}`] : [line];
       })
       .join('\r\n');
   }
@@ -668,27 +690,85 @@
   // PART 1: HOST WEBRTC 60FPS NATIVE RESOLUTION ENGINE
   // ============================================================================
 
+  /**
+   * What each quality streams. Software encoders are the ceiling (Electron has no hardware encoding):
+   * measured on an i9-14900HX, full-motion 1080p takes ~7 ms/frame with VP8 vs ~9-12 ms with AV1 / VP9,
+   * and 1440p tops out at ~70 FPS whatever the codec. So "ultimate" caps the picture at ~1080p worth of
+   * pixels to reach 120 FPS and uses VP8. Its bitrate stays at 25 Mbps even on a gigabit link: every bit
+   * costs software encode time and packets to reassemble. Measured 1080p full motion, ceiling -> FPS /
+   * capture-to-screen latency / avg QP: 20 Mbps 112 / 22 ms / 42, 25 Mbps 110 / 24 ms / 36,
+   * 30 Mbps 102 / 27 ms / 31, 45 Mbps 96 / 30 ms / 22, 60 Mbps 96 / 38 ms. The others keep VP9,
+   * the best software screen codec at 60 FPS.
+   */
+  interface QualityProfile {
+    fps: number;
+    maxBitrate: number; // bps
+    minKbps: number; // SDP x-google-* hints: floor / start / ceiling of the bandwidth estimate
+    startKbps: number;
+    maxKbps: number;
+    maxPixels: number; // per frame, on top of the viewer's own resolution limit
+    captureMax: { width: number; height: number };
+    codecs: readonly string[]; // preference order
+  }
+
+  const SCREEN_CODEC_ORDER = ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'];
+  const CAPTURE_4K = { width: 3840, height: 2160 };
+
+  const QUALITY_PROFILES: Record<Quality, QualityProfile> = {
+    ultimate: {
+      fps: 120,
+      maxBitrate: 25_000_000,
+      minKbps: 2000,
+      startKbps: 15000,
+      maxKbps: 25000,
+      maxPixels: 1920 * 1080,
+      captureMax: CAPTURE_4K,
+      codecs: ['video/vp8', 'video/av1', 'video/vp9', 'video/h264'],
+    },
+    ultra: { fps: 60, maxBitrate: 25_000_000, minKbps: 1000, startKbps: 12000, maxKbps: 25000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER },
+    balanced: { fps: 60, maxBitrate: 10_000_000, minKbps: 600, startKbps: 6000, maxKbps: 10000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER },
+    low: { fps: 30, maxBitrate: 3_500_000, minKbps: 300, startKbps: 2500, maxKbps: 4000, maxPixels: Infinity, captureMax: { width: 1920, height: 1080 }, codecs: SCREEN_CODEC_ORDER },
+  };
+
+  function isQuality(value: unknown): value is Quality {
+    return QUALITIES.includes(value as Quality);
+  }
+
+  /** Same capture settings (switching between such qualities needs no new screen capture). */
+  function captureKey(quality: Quality): string {
+    const p = QUALITY_PROFILES[quality];
+    return `${p.fps}|${p.captureMax.width}x${p.captureMax.height}`;
+  }
+
   async function captureDisplayStream(
     sourceId: string,
-    quality: 'ultra' | 'balanced' | 'low'
+    quality: Quality
   ): Promise<MediaStream> {
-    const maxFps = quality === 'low' ? 30 : 60;
-    const maxWidth = quality === 'low' ? 1920 : 3840;
-    const maxHeight = quality === 'low' ? 1080 : 2160;
+    const profile = QUALITY_PROFILES[quality];
+    const capture = (maxFps: number) =>
+      navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: 'desktop',
+            chromeMediaSourceId: sourceId,
+            minFrameRate: 30,
+            maxFrameRate: maxFps,
+            maxWidth: profile.captureMax.width,
+            maxHeight: profile.captureMax.height,
+          },
+        } as any,
+      });
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        mandatory: {
-          chromeMediaSource: 'desktop',
-          chromeMediaSourceId: sourceId,
-          minFrameRate: 30,
-          maxFrameRate: maxFps,
-          maxWidth,
-          maxHeight,
-        },
-      } as any,
-    });
+    let stream: MediaStream;
+    try {
+      stream = await capture(profile.fps);
+    } catch (err) {
+      if (profile.fps <= 60) throw err;
+      // A capturer that refuses the high frame rate still streams, at 60
+      console.warn(`[HostWebRTC] ${profile.fps} FPS capture refused, using 60:`, err);
+      stream = await capture(60);
+    }
 
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) {
@@ -702,30 +782,30 @@
    * decides what WebRTC sacrifices under CPU/bandwidth pressure:
    * 'detail' keeps native resolution (drops FPS), 'motion' keeps FPS (drops resolution).
    */
-  function applyContentHint(track: MediaStreamTrack, quality: 'ultra' | 'balanced' | 'low', gameMode = false): void {
+  function applyContentHint(track: MediaStreamTrack, quality: Quality, gameMode = false): void {
     if ('contentHint' in track) {
       // 'detail' keeps resolution and drops frames under load (text stays sharp); a game needs the
       // opposite, and 'motion' also takes libvpx out of its slower screen-content mode
-      track.contentHint = gameMode || quality !== 'ultra' ? 'motion' : 'detail';
+      track.contentHint = quality === 'ultra' && !gameMode ? 'detail' : 'motion';
     }
   }
 
   /**
    * Electron encodes screen content in software (H.264 = OpenH264, not the GPU), so pick the fastest
-   * software screen codec. Measured on 2560x1600 full-screen motion: VP9 ~56 FPS, AV1 ~57, VP8 ~35-45,
-   * H.264 only ~15 FPS. VP9 is preferred over AV1 since it is mature and hardware-decoded almost everywhere.
+   * software codec for the quality. Measured on 2560x1600 screen content at 60 FPS: VP9 ~56 FPS, AV1 ~57,
+   * VP8 ~35-45, H.264 only ~15 FPS; VP9 is preferred over AV1 since it is mature and hardware-decoded
+   * almost everywhere. Ultimate (1080p, 120 FPS, motion): VP8 ~117 FPS, AV1 ~107, VP9 ~80.
    */
-  const SCREEN_CODEC_ORDER = ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'];
-
-  function preferFastScreenCodec(pc: RTCPeerConnection, sender: RTCRtpSender): void {
+  function preferFastScreenCodec(pc: RTCPeerConnection, sender: RTCRtpSender, quality: Quality): void {
+    const order = QUALITY_PROFILES[quality].codecs;
     const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
     const capabilities = RTCRtpReceiver.getCapabilities('video');
     if (!transceiver || !capabilities || typeof transceiver.setCodecPreferences !== 'function') return;
 
     const rank = (codec: RTCRtpCodec): number => {
-      const idx = SCREEN_CODEC_ORDER.indexOf(codec.mimeType.toLowerCase());
+      const idx = order.indexOf(codec.mimeType.toLowerCase());
       // RTX / RED / FEC keep their relative order after the media codecs
-      return idx === -1 ? SCREEN_CODEC_ORDER.length : idx;
+      return idx === -1 ? order.length : idx;
     };
     const sorted = capabilities.codecs
       .map((codec, idx) => ({ codec, idx }))
@@ -750,6 +830,18 @@
     return Math.max(1, width / maxRes.width, height / maxRes.height);
   }
 
+  /** Downscale for a peer: the viewer's resolution limit, and the quality's pixel budget (ultimate). */
+  function senderScale(peer: HostPeerSession): number {
+    const track = peer.stream?.getVideoTracks()[0];
+    let scale = resolutionScale(track, peer.maxResolution);
+    const maxPixels = QUALITY_PROFILES[peer.quality].maxPixels;
+    const { width, height } = track?.getSettings() || {};
+    if (width && height && Number.isFinite(maxPixels)) {
+      scale = Math.max(scale, Math.sqrt((width * height) / maxPixels));
+    }
+    return scale;
+  }
+
   /**
    * Re-applies the downscale when the capture size changes. Until the first frames arrive, Chromium
    * reports the capture constraints (3840x2160) as the track size, so a 1920x1080 host would otherwise
@@ -758,7 +850,7 @@
   async function reconcileSenderScale(peer: HostPeerSession): Promise<void> {
     const sender = peer.videoSender;
     if (!sender) return;
-    const want = resolutionScale(peer.stream?.getVideoTracks()[0], peer.maxResolution);
+    const want = senderScale(peer);
     const have = sender.getParameters().encodings?.[0]?.scaleResolutionDownBy || 1;
     if (Math.abs(want - have) / have > 0.01) await tuneSenderEncoding(peer);
   }
@@ -771,17 +863,14 @@
       if (!params.encodings || params.encodings.length === 0) {
         params.encodings = [{}];
       }
-      const bitrateMap = {
-        ultra: 25_000_000, // 25 Mbps for crystal-clear 2560x1440 / 4K at 60FPS
-        balanced: 10_000_000, // 10 Mbps
-        low: 3_500_000, // 3.5 Mbps
-      };
-      params.encodings[0].maxBitrate = bitrateMap[peer.quality] || 20_000_000;
-      params.encodings[0].maxFramerate = peer.quality === 'low' && !peer.gameMode ? 30 : 60;
-      params.encodings[0].scaleResolutionDownBy = resolutionScale(
-        peer.stream?.getVideoTracks()[0],
-        peer.maxResolution
-      );
+      const profile = QUALITY_PROFILES[peer.quality];
+      const encoding = params.encodings[0];
+      encoding.maxBitrate = profile.maxBitrate;
+      encoding.maxFramerate = peer.quality === 'low' ? (peer.gameMode ? 60 : 30) : profile.fps;
+      encoding.scaleResolutionDownBy = senderScale(peer);
+      // Ultimate: this stream's packets go first, on the host and (DSCP) on networks that honour it
+      encoding.priority = peer.quality === 'ultimate' ? 'high' : 'low';
+      encoding.networkPriority = peer.quality === 'ultimate' ? 'high' : 'low';
       await sender.setParameters(params);
     } catch (err) {
       console.warn('[HostWebRTC] Could not set sender encoding parameters:', err);
@@ -949,7 +1038,7 @@
         canvas.height = h;
       }
       ctx.drawImage(video, 0, 0, w, h);
-      const jpegQuality = peer.quality === 'ultra' ? 0.7 : peer.quality === 'balanced' ? 0.6 : 0.5;
+      const jpegQuality = peer.quality === 'ultra' || peer.quality === 'ultimate' ? 0.7 : peer.quality === 'balanced' ? 0.6 : 0.5;
       const dataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
 
       // Static screen: skip identical frames so bandwidth goes to frames that actually changed
@@ -987,7 +1076,7 @@
     sessionId: string;
     sourceId: string;
     displayId: string;
-    quality: 'ultra' | 'balanced' | 'low';
+    quality: Quality;
     maxResolution?: MaxResolution | null;
   }): Promise<void> {
     const { sessionId, sourceId, displayId, quality } = data;
@@ -1025,7 +1114,6 @@
 
       const videoTrack = stream.getVideoTracks()[0];
       const videoSender = pc.addTrack(videoTrack, stream);
-      preferFastScreenCodec(pc, videoSender);
 
       const peerSession: HostPeerSession = {
         sessionId,
@@ -1037,6 +1125,7 @@
         pendingIce: [],
         remoteDescSet: false,
         activeDisplayId: displayId,
+        sourceId,
         quality,
         frameRelayTimer: null,
         relayInFlight: 0,
@@ -1056,10 +1145,14 @@
         if (pending.maxResolution !== undefined) peerSession.maxResolution = pending.maxResolution;
         if (pending.quality) peerSession.quality = pending.quality;
         if (pending.gameMode !== undefined) peerSession.gameMode = pending.gameMode;
+        if (pending.quality && captureKey(pending.quality) !== captureKey(quality)) {
+          await replaceHostCapture(peerSession, sourceId); // e.g. 120 FPS asked for while capture started
+        }
         if (pending.quality || pending.gameMode !== undefined) {
-          applyContentHint(videoTrack, peerSession.quality, peerSession.gameMode);
+          applyContentHint(peerSession.stream?.getVideoTracks()[0] || videoTrack, peerSession.quality, peerSession.gameMode);
         }
       }
+      preferFastScreenCodec(pc, videoSender, peerSession.quality);
       hostPeers.set(sessionId, peerSession);
       await tuneSenderEncoding(peerSession);
 
@@ -1147,17 +1240,52 @@
     }
   }
 
+  /** Captures the source again with the peer's current quality and swaps it into the running stream. */
+  async function replaceHostCapture(peer: HostPeerSession, sourceId: string): Promise<void> {
+    const newStream = await captureDisplayStream(sourceId, peer.quality);
+    const newTrack = newStream.getVideoTracks()[0];
+    if (newTrack) applyContentHint(newTrack, peer.quality, peer.gameMode);
+    if (peer.videoSender && newTrack) {
+      await peer.videoSender.replaceTrack(newTrack);
+    }
+    peer.relayLastDataUrl = '';
+    if (peer.relayVideoEl) {
+      peer.relayVideoEl.srcObject = newStream;
+    }
+    if (peer.stream) {
+      peer.stream.getTracks().forEach((t) => t.stop());
+    }
+    peer.stream = newStream;
+    peer.sourceId = sourceId;
+  }
+
+  /** New offer with the codec order of the peer's quality (the viewer answers on the same connection). */
+  async function renegotiateHostCodec(peer: HostPeerSession): Promise<void> {
+    if (!peer.videoSender || !peer.remoteDescSet || peer.pc.signalingState !== 'stable') return;
+    try {
+      preferFastScreenCodec(peer.pc, peer.videoSender, peer.quality);
+      await peer.pc.setLocalDescription(await peer.pc.createOffer());
+      swiftdesk.sendSignalToClient(peer.sessionId, {
+        type: 'webrtc-offer',
+        sdp: toPlainSdp(peer.pc.localDescription),
+        displayId: peer.activeDisplayId,
+      });
+    } catch (err) {
+      console.warn('[HostWebRTC] Codec renegotiation failed:', err);
+    }
+  }
+
   // Viewer settings that arrive while the host session is still starting (screen capture takes a moment
   // before the peer exists) are kept and applied when it's created; dropping them streamed the full
   // native resolution although the viewer had asked for less.
-  const pendingHostSettings = new Map<string, { maxResolution?: MaxResolution | null; quality?: 'ultra' | 'balanced' | 'low'; gameMode?: boolean }>();
+  const pendingHostSettings = new Map<string, { maxResolution?: MaxResolution | null; quality?: Quality; gameMode?: boolean }>();
 
   async function handleHostSignalFromClient(msg: any): Promise<void> {
     const peer = hostPeers.get(msg.sessionId);
     if (!peer) {
       const pending = pendingHostSettings.get(msg.sessionId) || {};
       if (msg.type === 'change-resolution') pending.maxResolution = msg.maxResolution || null;
-      else if (msg.type === 'change-quality' && msg.quality) pending.quality = msg.quality;
+      else if (msg.type === 'change-quality' && isQuality(msg.quality)) pending.quality = msg.quality;
       else if (msg.type === 'game-mode') pending.gameMode = !!msg.on;
       else return;
       pendingHostSettings.set(msg.sessionId, pending);
@@ -1200,32 +1328,31 @@
       startHostFrameRelayFallback(peer);
     } else if (msg.type === 'switch-display' && msg.sourceId) {
       try {
-        const newStream = await captureDisplayStream(msg.sourceId, peer.quality);
-        const newTrack = newStream.getVideoTracks()[0];
-        if (peer.videoSender && newTrack) {
-          await peer.videoSender.replaceTrack(newTrack);
-        }
-        peer.relayLastDataUrl = '';
-        if (peer.relayVideoEl) {
-          peer.relayVideoEl.srcObject = newStream;
-        }
-        if (peer.stream) {
-          peer.stream.getTracks().forEach((t) => t.stop());
-        }
-        peer.stream = newStream;
+        await replaceHostCapture(peer, msg.sourceId);
         peer.activeDisplayId = String(msg.displayId || '');
         // The new display may have a different capture size: recompute the downscale
         await tuneSenderEncoding(peer);
       } catch (err) {
         console.error('[HostWebRTC] Error switching display:', err);
       }
-    } else if (msg.type === 'change-quality' && msg.quality) {
+    } else if (msg.type === 'change-quality' && isQuality(msg.quality)) {
+      const previous = peer.quality;
       peer.quality = msg.quality;
+      try {
+        // 120 FPS needs the screen captured at 120 (and back to 60 to save CPU)
+        if (captureKey(previous) !== captureKey(peer.quality) && peer.sourceId) await replaceHostCapture(peer, peer.sourceId);
+      } catch (err) {
+        console.error('[HostWebRTC] Could not capture again for the new quality:', err);
+      }
       const track = peer.stream?.getVideoTracks()[0];
       if (track) {
-        applyContentHint(track, msg.quality, peer.gameMode);
+        applyContentHint(track, peer.quality, peer.gameMode);
       }
       await tuneSenderEncoding(peer);
+      // A different codec (VP8 for ultimate) needs a new offer; the session keeps running meanwhile
+      if (QUALITY_PROFILES[previous].codecs[0] !== QUALITY_PROFILES[peer.quality].codecs[0]) {
+        await renegotiateHostCodec(peer);
+      }
     } else if (msg.type === 'game-mode') {
       peer.gameMode = !!msg.on;
       const track = peer.stream?.getVideoTracks()[0];
@@ -1345,7 +1472,7 @@
     clientTransport = 'cloud';
     clientTargetDeviceId = formattedId;
     clientSessionId = generateUuid();
-    clientQuality = (elRemoteQualitySelect.value as 'ultra' | 'balanced' | 'low') || 'ultra';
+    clientQuality = (elRemoteQualitySelect.value as Quality) || 'ultra';
     activeRemoteTargetLabel = `ID: ${formattedId}`;
     activeRemoteIp = formattedId;
     activeRemotePort = 0;
@@ -1406,7 +1533,7 @@
 
     const { ip, port } = options;
     clientTransport = 'ws';
-    clientQuality = (elRemoteQualitySelect.value as 'ultra' | 'balanced' | 'low') || 'ultra';
+    clientQuality = (elRemoteQualitySelect.value as Quality) || 'ultra';
     activeRemoteIp = ip;
     activeRemotePort = port;
     activeRemoteTargetLabel = `${ip}:${port}`;
@@ -1779,7 +1906,7 @@
   function openViewerOverlay(
     hostInfo: any,
     displays: DisplaySourceInfo[],
-    quality: 'ultra' | 'balanced' | 'low'
+    quality: Quality
   ): void {
     elViewerHostName.textContent = hostInfo.deviceName || activeRemoteTargetLabel;
     elViewerHostIp.textContent = activeRemoteTargetLabel;
@@ -1789,6 +1916,7 @@
     activeRemotePlatform = String(hostInfo.platform || '');
     renderCtrlCmdToggle();
     renderCaptureToggle();
+    renderGameModeAvailability();
     renderGameSensitivity();
     applyCursorMode();
     elViewerQualitySelect.value = quality;
@@ -2161,7 +2289,27 @@
     }, MOUSE_SETTLE_DELAY_MS);
   }
 
-  window.addEventListener('mousemove', (e) => {
+  // Mouse motion as the mouse reports it. 'mousemove' is aligned to display frames (one every 16.7 ms on
+  // a 60 Hz screen); 'pointerrawupdate' arrives at the mouse's own report rate, so motion leaves up to a
+  // frame earlier. Once raw updates are seen, the trusted mousemove that follows carries nothing new.
+  const RAW_POINTER_EVENTS = 'onpointerrawupdate' in window;
+  let rawPointerSeen = false;
+
+  function isDuplicateMove(e: MouseEvent): boolean {
+    if (e.type === 'pointerrawupdate') {
+      rawPointerSeen = true;
+      return false;
+    }
+    return e.isTrusted && rawPointerSeen;
+  }
+
+  function listenMouseMotion(target: Window | Document, handler: (e: MouseEvent) => void): void {
+    target.addEventListener('mousemove', handler as EventListener);
+    if (RAW_POINTER_EVENTS) target.addEventListener('pointerrawupdate', handler as EventListener);
+  }
+
+  listenMouseMotion(window, (e) => {
+    if (isDuplicateMove(e)) return;
     if (elViewerOverlay.classList.contains('hidden')) return;
     if (document.pointerLockElement) return; // game mode: relative motion only (see onGameMouseMove)
     // Outside the stage, keep tracking only while dragging with a button pressed on the stage
@@ -2333,7 +2481,8 @@
     sendRemoteInput({ type: 'mousemove-rel', dx, dy }, true);
   }
 
-  document.addEventListener('mousemove', (e) => {
+  listenMouseMotion(document, (e) => {
+    if (isDuplicateMove(e)) return;
     if (!isGamePointerLocked()) return;
     const scale = gameSensitivity() * (gameRawMouse ? 1 : window.devicePixelRatio || 1);
     gameRelX += e.movementX * scale;
@@ -2388,7 +2537,24 @@
     elKbdGameSens.textContent = `${gameSensitivity()}×`;
   }
 
+  /**
+   * Game mode is offered for Windows hosts only (Mac → Win, Win → Win). Controlling a Mac, pointer
+   * lock plus the Windows keyboard hook felt like being "inside" the Mac with no way out, and nobody
+   * plays relative-mouse games there through SwiftDesk, so the 🎮 button and its sensitivity item hide.
+   */
+  function gameModeAvailable(): boolean {
+    return activeRemotePlatform !== 'darwin';
+  }
+
+  function renderGameModeAvailability(): void {
+    const available = gameModeAvailable();
+    elBtnViewerGame.classList.toggle('hidden', !available);
+    elBtnViewerGameSens.classList.toggle('hidden', !available);
+    if (!available && gameMode) setGameMode(false);
+  }
+
   elBtnViewerGame.addEventListener('click', () => {
+    if (!gameModeAvailable()) return;
     setGameMode(!gameMode);
     if (gameMode) {
       showToast('Chế độ game: chuột được khoá vào màn hình để xoay camera. Esc hoặc Ctrl+Alt để nhả chuột.', 'info', 6000);
@@ -2634,12 +2800,43 @@
 
   // OS-level keyboard pass-through (Windows): keys the browser never sees (Win+C, Alt+Tab...) arrive
   // here. Suppressed keys never reach the DOM, so there is no double-send with the handlers above.
+  // Captured keys never reach the page or the browser, so game mode's own keys must be handled here
+  // too: otherwise Esc (the browser's pointer-lock exit) and Ctrl+Alt went to the remote, and with the
+  // mouse locked there was no way back to this machine at all.
+  const capturedDown = new Set<string>();
+  const capturedSwallowed = new Set<string>(); // keydowns used locally: their keyup stays local too
+
   swiftdesk.onCapturedKey((k: { code: string; keyCode: number; isDown: boolean }) => {
     if (elViewerOverlay.classList.contains('hidden')) return;
-    if (k.isDown) sendRemoteKeyDown(k.code, k.keyCode, '');
-    else sendRemoteKeyUp(k.code, k.keyCode, '');
+    if (!k.isDown) {
+      capturedDown.delete(k.code);
+      if (capturedSwallowed.delete(k.code)) return;
+      sendRemoteKeyUp(k.code, k.keyCode, '');
+      return;
+    }
+    capturedDown.add(k.code);
+    if (isGamePointerLocked()) {
+      const ctrl = capturedDown.has('ControlLeft') || capturedDown.has('ControlRight');
+      const alt = capturedDown.has('AltLeft') || capturedDown.has('AltRight');
+      const shift = capturedDown.has('ShiftLeft') || capturedDown.has('ShiftRight');
+      const sensitivityKey = k.code === 'Equal' || k.code === 'NumpadAdd' || k.code === 'Minus' || k.code === 'NumpadSubtract';
+      if (ctrl && shift && !alt && sensitivityKey) {
+        stepGameSensitivity(k.code === 'Equal' || k.code === 'NumpadAdd' ? 1 : -1);
+        capturedSwallowed.add(k.code);
+        return;
+      }
+      // Esc: like the browser's own pointer-lock exit, and the game still gets the Esc (sent below).
+      // Ctrl+Alt: give the mouse back (like VMware); the keys still go through.
+      if (k.code === 'Escape' || (ctrl && alt && MODIFIER_KEY_CODES.has(k.code))) {
+        if (k.code === 'Escape') lastEscapeKeydownAt = performance.now();
+        releaseGamePointer();
+      }
+    }
+    sendRemoteKeyDown(k.code, k.keyCode, '');
   });
   swiftdesk.onCaptureReleased(() => {
+    capturedDown.clear();
+    capturedSwallowed.clear();
     releaseHeldRemoteInputs(); // window lost focus: don't leave any key down on the remote
   });
 
@@ -2961,12 +3158,12 @@
   });
 
   elViewerQualitySelect.addEventListener('change', () => {
-    clientQuality = elViewerQualitySelect.value as 'ultra' | 'balanced' | 'low';
+    clientQuality = elViewerQualitySelect.value as Quality;
     sendClientSignaling({
       type: 'change-quality',
       quality: clientQuality,
     });
-    showToast(`Đã chuyển chế độ truyền hình ảnh sang ${clientQuality.toUpperCase()}`, 'info');
+    showToast(`Chất lượng: ${QUALITY_LABEL[clientQuality]}`, 'info');
     elViewerStage.focus();
   });
 
@@ -3470,7 +3667,7 @@
     if (!b || !b.dataset.q) return;
     elRemoteQualitySelect.value = b.dataset.q;
     renderQualitySeg();
-    const res = await swiftdesk.updateSettings({ defaultQuality: b.dataset.q as 'ultra' | 'balanced' | 'low' });
+    const res = await swiftdesk.updateSettings({ defaultQuality: b.dataset.q as Quality });
     if (res.config) currentConfig = res.config;
   });
 

@@ -10,6 +10,7 @@ import {
   ActiveSessionInfo,
   DisplaySourceInfo,
   HostPublicInfo,
+  QualityPreset,
   RemoteInputEvent,
 } from '../shared/types';
 
@@ -41,7 +42,7 @@ interface ClientSession {
   remoteIp: string;
   authenticated: boolean;
   webrtcStarted: boolean;
-  quality: 'ultra' | 'balanced' | 'low';
+  quality: QualityPreset;
   // Viewer-requested max stream resolution (null = native capture size)
   maxResolution: { width: number; height: number } | null;
   primarySourceId?: string;

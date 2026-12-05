@@ -64,7 +64,7 @@ export class ConfigStore {
           hostSecret,
           autoStart: parsed.autoStart !== undefined ? parsed.autoStart : true,
           minimizeToTray: parsed.minimizeToTray !== undefined ? parsed.minimizeToTray : true,
-          defaultQuality: parsed.defaultQuality || 'ultra',
+          defaultQuality: (['ultimate', 'ultra', 'balanced', 'low'] as const).find((q) => q === parsed.defaultQuality) || 'ultra',
           allowClipboardSync: parsed.allowClipboardSync !== undefined ? parsed.allowClipboardSync : true,
           mapCtrlToCmd: parsed.mapCtrlToCmd !== undefined ? parsed.mapCtrlToCmd : true,
           viewerResolution: parsed.viewerResolution || 'window',
