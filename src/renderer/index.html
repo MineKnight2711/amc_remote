@@ -180,6 +180,15 @@
           <svg class="ic"><use href="#i-clipboard" /></svg><span>Đồng bộ clipboard</span>
           <input type="checkbox" id="chk-clipboard-sync" class="switch" />
         </label>
+        <div class="switch-row dock-pref-row" title="Vị trí thanh công cụ khi điều khiển máy khác">
+          <svg class="ic"><use href="#i-monitor" /></svg><span>Thanh công cụ</span>
+          <div id="set-dock-seg" class="tb-dock-seg">
+            <button data-dock="top" title="Trên"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="5" width="16" height="3.5" rx="1" /></svg></button>
+            <button data-dock="left" title="Trái"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="5" width="3.5" height="14" rx="1" /></svg></button>
+            <button data-dock="right" title="Phải"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="16.5" y="5" width="3.5" height="14" rx="1" /></svg></button>
+            <button data-dock="bottom" title="Dưới"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="15.5" width="16" height="3.5" rx="1" /></svg></button>
+          </div>
+        </div>
       </div>
 
       <div class="group">
@@ -242,7 +251,7 @@
           <li><b>⚡ Ultra</b>: 60 FPS, nét nhất. <b>⚖ Cân bằng</b>: 60 FPS, nhẹ mạng hơn. <b>🍃 Tiết kiệm</b>: 30 FPS cho mạng yếu.</li>
           <li>Khi đang điều khiển, ô độ phân giải <b>Vừa khung xem</b> (mặc định) truyền đúng bằng khung nhìn nên chữ nét nhất.</li>
           <li><b>Toàn màn hình</b>: thanh công cụ tự ẩn; đưa chuột sát mép của nó để hiện lại.</li>
-          <li><b>Vị trí thanh công cụ</b>: menu ⌨ → chọn trên / trái / phải / dưới. Trên macOS khi toàn màn hình, đặt trái, phải hoặc dưới để thanh menu của macOS không che mất.</li>
+          <li><b>Vị trí thanh công cụ</b>: nút hình cửa sổ ngay cạnh nút toàn màn hình (biểu tượng cho thấy cạnh đang đặt) → chọn trên / trái / phải / dưới. Cũng đổi được trong ⚙ Cài đặt → Thanh công cụ. Trên macOS khi toàn màn hình, đặt trái, phải hoặc dưới để thanh menu của macOS không che mất.</li>
           <li>Bấm vào ô <b>FPS / ping</b> trên thanh công cụ để sao chép thông tin chẩn đoán khi cần báo lỗi.</li>
         </ul></div>
       </details>
@@ -392,15 +401,6 @@
             <svg class="tb-caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
           </button>
           <div id="viewer-keys-menu" class="tb-menu hidden">
-            <div class="tb-menu-item tb-dock-row" title="Vị trí thanh công cụ">
-              <span>Vị trí thanh công cụ</span>
-              <div id="viewer-dock-seg" class="tb-dock-seg">
-                <button data-dock="top" title="Trên"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="5" width="16" height="3.5" rx="1" /></svg></button>
-                <button data-dock="left" title="Trái"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="5" width="3.5" height="14" rx="1" /></svg></button>
-                <button data-dock="right" title="Phải"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="16.5" y="5" width="3.5" height="14" rx="1" /></svg></button>
-                <button data-dock="bottom" title="Dưới"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="15.5" width="16" height="3.5" rx="1" /></svg></button>
-              </div>
-            </div>
             <button id="btn-viewer-alttab" class="tb-menu-item">
               <span>Chuyển ứng dụng</span><kbd id="kbd-alttab">Alt + Tab</kbd>
             </button>
@@ -445,6 +445,21 @@
           </div>
         </div>
 
+        <!-- Toolbar position: its own button, always on the bar whatever edge it is docked to -->
+        <div class="tb-menu-wrap">
+          <button id="btn-viewer-dock" class="tb-icon-btn" title="Vị trí thanh công cụ (trên / trái / phải / dưới)">
+            <svg class="tb-ico tb-dock-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect class="bar-top" x="5.5" y="6.5" width="13" height="2.5" rx="1" /><rect class="bar-left" x="5.5" y="6.5" width="2.5" height="11" rx="1" /><rect class="bar-right" x="16" y="6.5" width="2.5" height="11" rx="1" /><rect class="bar-bottom" x="5.5" y="15" width="13" height="2.5" rx="1" /></svg>
+          </button>
+          <div id="viewer-dock-menu" class="tb-menu tb-dock-menu hidden">
+            <div class="tb-dock-title">Vị trí thanh công cụ</div>
+            <div id="viewer-dock-seg" class="tb-dock-seg">
+              <button data-dock="top" title="Trên"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="5" width="16" height="3.5" rx="1" /></svg><span>Trên</span></button>
+              <button data-dock="left" title="Trái"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="5" width="3.5" height="14" rx="1" /></svg><span>Trái</span></button>
+              <button data-dock="right" title="Phải"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="16.5" y="5" width="3.5" height="14" rx="1" /></svg><span>Phải</span></button>
+              <button data-dock="bottom" title="Dưới"><svg class="tb-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="4" y="15.5" width="16" height="3.5" rx="1" /></svg><span>Dưới</span></button>
+            </div>
+          </div>
+        </div>
         <button id="btn-viewer-fullscreen" class="tb-icon-btn" title="Toàn màn hình (thanh công cụ tự ẩn, đưa chuột lên mép trên để hiện lại)">
           <svg class="tb-ico" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
         </button>

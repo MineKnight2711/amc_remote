@@ -356,6 +356,8 @@
   const elBtnViewerCtrlCmd = document.getElementById('btn-viewer-ctrlcmd')!;
   const elBtnViewerKeys = document.getElementById('btn-viewer-keys')!;
   const elViewerKeysMenu = document.getElementById('viewer-keys-menu')!;
+  const elBtnViewerDock = document.getElementById('btn-viewer-dock')!;
+  const elViewerDockMenu = document.getElementById('viewer-dock-menu')!;
   const elKbdAltTab = document.getElementById('kbd-alttab')!;
   const elKbdWinKey = document.getElementById('kbd-winkey')!;
   const elBtnViewerCursor = document.getElementById('btn-viewer-cursor')!;
@@ -2734,19 +2736,27 @@
   // --- Toolbar popups (keys menu, custom resolution) ---
   function closeToolbarPopups(): void {
     elViewerKeysMenu.classList.add('hidden');
+    elViewerDockMenu.classList.add('hidden');
     elResPopover.classList.add('hidden');
   }
 
-  elBtnViewerKeys.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const willOpen = elViewerKeysMenu.classList.contains('hidden');
-    closeToolbarPopups();
-    elViewerKeysMenu.classList.toggle('hidden', !willOpen);
-  });
+  /** Menus that hang off a toolbar button: one open at a time, a second click closes it. */
+  for (const [button, menu] of [
+    [elBtnViewerKeys, elViewerKeysMenu],
+    [elBtnViewerDock, elViewerDockMenu],
+  ] as const) {
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = menu.classList.contains('hidden');
+      closeToolbarPopups();
+      menu.classList.toggle('hidden', !willOpen);
+    });
+  }
 
   document.addEventListener('mousedown', (e) => {
     const target = e.target as Node;
     if (elViewerKeysMenu.contains(target) || elBtnViewerKeys.contains(target)) return;
+    if (elViewerDockMenu.contains(target) || elBtnViewerDock.contains(target)) return;
     if (elResPopover.contains(target) || elViewerResSelect.contains(target)) return;
     if (!elResPopover.classList.contains('hidden')) renderResolutionSelect(); // dismissing = cancel
     closeToolbarPopups();
@@ -3159,6 +3169,7 @@
     return (
       elViewerToolbar.matches(':hover') ||
       !elViewerKeysMenu.classList.contains('hidden') ||
+      !elViewerDockMenu.classList.contains('hidden') ||
       !elResPopover.classList.contains('hidden') ||
       (active instanceof HTMLSelectElement && elViewerToolbar.contains(active))
     );
@@ -3218,7 +3229,7 @@
       scheduleToolbarHide(2500);
       if (!fullscreenHintShown) {
         fullscreenHintShown = true;
-        const edge = { top: 'trên', bottom: 'dưới', left: 'trái', right: 'phải' }[toolbarDock()];
+        const edge = DOCK_EDGE_NAME[toolbarDock()];
         showToast(`Toàn màn hình: đưa chuột sát mép ${edge} để hiện thanh công cụ`, 'info');
       }
     } else {
@@ -3254,23 +3265,36 @@
     swiftdesk.setTitleBarHeight(height);
   }
 
+  const DOCK_EDGE_NAME: Record<ToolbarDock, string> = { top: 'trên', left: 'trái', right: 'phải', bottom: 'dưới' };
+
   function applyToolbarDock(): void {
     const dock = toolbarDock();
     for (const d of ['top', 'left', 'right', 'bottom']) elViewerOverlay.classList.toggle(`dock-${d}`, d === dock);
-    elDockSeg.querySelectorAll<HTMLButtonElement>('button[data-dock]').forEach((b) => b.classList.toggle('on', b.dataset.dock === dock));
+    for (const seg of [elDockSeg, elSetDockSeg]) {
+      seg.querySelectorAll<HTMLButtonElement>('button[data-dock]').forEach((b) => b.classList.toggle('on', b.dataset.dock === dock));
+    }
+    elBtnViewerFullscreen.title = `Toàn màn hình (thanh công cụ tự ẩn, đưa chuột sát mép ${DOCK_EDGE_NAME[dock]} để hiện lại)`;
     syncTitleBarHeight();
   }
 
-  elDockSeg.addEventListener('click', async (e) => {
-    const b = (e.target as Element).closest<HTMLButtonElement>('button[data-dock]');
-    if (!b || !b.dataset.dock) return;
-    e.stopPropagation();
-    const res = await swiftdesk.updateSettings({ viewerToolbarDock: b.dataset.dock as ToolbarDock });
+  async function setToolbarDock(dock: ToolbarDock): Promise<void> {
+    const res = await swiftdesk.updateSettings({ viewerToolbarDock: dock });
     if (res.config) currentConfig = res.config;
     closeToolbarPopups(); // the menu belongs to the old edge
     applyToolbarDock();
-    elViewerStage.focus();
-  });
+  }
+
+  // In the toolbar's own position menu, and in Settings (reachable even with no session open)
+  const elSetDockSeg = document.getElementById('set-dock-seg')!;
+  for (const seg of [elDockSeg, elSetDockSeg]) {
+    seg.addEventListener('click', async (e) => {
+      const b = (e.target as Element).closest<HTMLButtonElement>('button[data-dock]');
+      if (!b || !b.dataset.dock) return;
+      e.stopPropagation();
+      await setToolbarDock(b.dataset.dock as ToolbarDock);
+      if (seg === elDockSeg) elViewerStage.focus();
+    });
+  }
 
   elBtnViewerDisconnect.addEventListener('click', () => {
     cancelReconnect();

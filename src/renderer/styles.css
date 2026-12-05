@@ -1744,13 +1744,13 @@ body.drawer-open .drawer-scrim {
   container: viewer-tb / inline-size;
 }
 
-@container viewer-tb (max-width: 1576px) {
+@container viewer-tb (max-width: 1616px) {
   .tb-select select {
     max-width: 180px;
   }
 }
 
-@container viewer-tb (max-width: 1396px) {
+@container viewer-tb (max-width: 1436px) {
   .tb-host-id {
     display: none;
   }
@@ -1759,7 +1759,7 @@ body.drawer-open .drawer-scrim {
   }
 }
 
-@container viewer-tb (max-width: 1276px) {
+@container viewer-tb (max-width: 1316px) {
   .tb-danger-btn .tb-label {
     display: none;
   }
@@ -1771,7 +1771,7 @@ body.drawer-open .drawer-scrim {
   }
 }
 
-@container viewer-tb (max-width: 1156px) {
+@container viewer-tb (max-width: 1196px) {
   .tb-select .tb-ico {
     display: none;
   }
@@ -1783,7 +1783,7 @@ body.drawer-open .drawer-scrim {
   }
 }
 
-@container viewer-tb (max-width: 1036px) {
+@container viewer-tb (max-width: 1076px) {
   .stat-extra {
     display: none;
   }
@@ -1792,7 +1792,13 @@ body.drawer-open .drawer-scrim {
   }
 }
 
-@container viewer-tb (max-width: 896px) {
+@container viewer-tb (max-width: 1006px) {
+  .tb-select select {
+    max-width: 88px;
+  }
+}
+
+@container viewer-tb (max-width: 936px) {
   .tb-host-name {
     display: none;
   }
@@ -2478,13 +2484,48 @@ body.drawer-open .drawer-scrim {
   bottom: calc(100% + 10px);
 }
 
-/* --- Dock picker (keys menu) --- */
-.tb-dock-row {
-  cursor: default;
+/* --- Toolbar position: own button (icon = current edge) + a small menu; same picker in Settings --- */
+.tb-dock-ico [class^='bar-'] {
+  display: none;
+  fill: currentColor;
+  stroke: none;
 }
 
-.tb-dock-row:hover {
-  background: transparent;
+.viewer-overlay.dock-top .tb-dock-ico .bar-top,
+.viewer-overlay.dock-left .tb-dock-ico .bar-left,
+.viewer-overlay.dock-right .tb-dock-ico .bar-right,
+.viewer-overlay.dock-bottom .tb-dock-ico .bar-bottom {
+  display: inline;
+}
+
+.tb-menu.tb-dock-menu {
+  min-width: 0;
+  padding: 10px;
+}
+
+.tb-dock-title {
+  padding: 0 2px 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.tb-dock-menu .tb-dock-seg button {
+  width: 54px;
+  height: 52px;
+  align-content: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.tb-dock-menu .tb-dock-seg .tb-ico {
+  width: 21px;
+  height: 21px;
+}
+
+.dock-pref-row {
+  cursor: default;
 }
 
 .tb-dock-seg {
@@ -2523,6 +2564,65 @@ body.drawer-open .drawer-scrim {
 
 .tb-dock-seg button.on .tb-ico rect + rect {
   fill: currentColor;
+}
+
+/* --- Short windows: the side toolbar tightens up, then drops detail, so the buttons at its end (position,
+   fullscreen, disconnect) never fall off the bottom of the window --- */
+@media (max-height: 780px) {
+  .viewer-overlay.dock-left .viewer-toolbar,
+  .viewer-overlay.dock-right .viewer-toolbar {
+    gap: 6px;
+    padding: 8px 0;
+  }
+  .viewer-overlay.dock-left .tb-group,
+  .viewer-overlay.dock-right .tb-group {
+    gap: 4px;
+  }
+  .viewer-overlay.dock-left .tb-select,
+  .viewer-overlay.dock-right .tb-select,
+  .viewer-overlay.dock-left .tb-icon-btn,
+  .viewer-overlay.dock-right .tb-icon-btn,
+  .viewer-overlay.dock-left .tb-danger-btn,
+  .viewer-overlay.dock-right .tb-danger-btn {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+  }
+  .viewer-overlay.dock-left #stat-ping,
+  .viewer-overlay.dock-right #stat-ping {
+    display: none;
+  }
+}
+
+@media (max-height: 640px) {
+  .viewer-overlay.dock-left .viewer-stats,
+  .viewer-overlay.dock-right .viewer-stats,
+  .viewer-overlay.dock-left .tb-divider,
+  .viewer-overlay.dock-right .tb-divider {
+    display: none;
+  }
+  .viewer-overlay.dock-left .tb-group,
+  .viewer-overlay.dock-right .tb-group {
+    gap: 2px;
+  }
+  .viewer-overlay.dock-left .tb-select,
+  .viewer-overlay.dock-right .tb-select,
+  .viewer-overlay.dock-left .tb-icon-btn,
+  .viewer-overlay.dock-right .tb-icon-btn,
+  .viewer-overlay.dock-left .tb-danger-btn,
+  .viewer-overlay.dock-right .tb-danger-btn {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+  }
+}
+
+@media (max-height: 500px) {
+  /* Display / quality / resolution: still one click away with the toolbar docked on top */
+  .viewer-overlay.dock-left .tb-group:has(.tb-select),
+  .viewer-overlay.dock-right .tb-group:has(.tb-select) {
+    display: none;
+  }
 }
 
 /* --- Fullscreen: a floating glass capsule centered on its edge, sliding away --- */
