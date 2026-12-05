@@ -326,6 +326,17 @@
   const elSavedDevicesGrid = document.getElementById('saved-devices-grid')!;
   const elBtnPingSaved = document.getElementById('btn-ping-saved')!;
   const elTrustedList = document.getElementById('trusted-controllers-list')!;
+  const elTrustedCount = document.getElementById('trusted-count')!;
+  const elBtnTrustedSummary = document.getElementById('btn-trusted-summary')!;
+  const elCloudStatusPill = document.getElementById('cloud-status-pill')!;
+  const elQualitySeg = document.getElementById('quality-seg')!;
+  const elBtnOpenGuide = document.getElementById('btn-open-guide')!;
+  const elBtnOpenSettings = document.getElementById('btn-open-settings')!;
+  const elSettingsDrawer = document.getElementById('settings-drawer')!;
+  const elGuideDrawer = document.getElementById('guide-drawer')!;
+  const elDrawerScrim = document.getElementById('drawer-scrim')!;
+  const elGuideSearch = document.getElementById('guide-search') as HTMLInputElement;
+  const elGuideBody = document.getElementById('guide-body')!;
 
   // Viewer Overlay Elements
   const elViewerOverlay = document.getElementById('viewer-overlay')!;
@@ -414,14 +425,13 @@
   // --- Render UI Functions ---
   function renderConfigUI(): void {
     if (!currentConfig) return;
-    elHostCloudId.textContent = currentConfig.deviceId;
-    elOsBadgeText.textContent = `${formatPlatform(currentPlatform)} • Tự khởi động: ${
-      currentConfig.autoStart ? 'BẬT' : 'TẮT'
-    }`;
+    elHostCloudId.textContent = formatIdForDisplay(currentConfig.deviceId);
+    elOsBadgeText.textContent = formatPlatform(currentPlatform);
 
     elHostDeviceName.textContent = currentConfig.deviceName;
     elHostPortDisplay.textContent = String(currentConfig.listenPort);
     elHostPassInput.value = currentConfig.password;
+    updatePassDirty();
 
     elChkAutostart.checked = currentConfig.autoStart;
     elChkMinimizeTray.checked = currentConfig.minimizeToTray;
@@ -429,6 +439,7 @@
     elInputDeviceName.value = currentConfig.deviceName;
     elInputListenPort.value = String(currentConfig.listenPort);
     elRemoteQualitySelect.value = currentConfig.defaultQuality || 'ultra';
+    renderQualitySeg();
 
     renderNetworks();
     renderSavedDevices(currentConfig.savedDevices);
@@ -440,60 +451,38 @@
     const port = currentConfig?.listenPort || 9876;
 
     if (!localNetworks || localNetworks.length === 0) {
-      elNetworkList.innerHTML = `<div class="help-text">Sử dụng Mã ID phía trên để kết nối qua Internet.</div>`;
+      elNetworkList.innerHTML = `<span class="chip-empty">Không có mạng LAN</span>`;
       return;
     }
 
     for (const net of localNetworks) {
       const fullAddr = `${net.address}:${port}`;
-      const item = document.createElement('div');
-      item.className = 'net-item';
-      item.title = 'Nhấn để sao chép địa chỉ IP nội bộ';
-      item.innerHTML = `
-        <div class="net-left">
-          <span class="net-badge ${net.type}">${net.type === 'vpn' ? 'VPN' : 'LAN'}</span>
-          <div>
-            <div class="net-ip">${fullAddr}</div>
-            <div class="net-label">${net.label}</div>
-          </div>
-        </div>
-        <span class="copy-tag">Sao chép</span>
-      `;
-      item.addEventListener('click', async () => {
+      const chip = document.createElement('button');
+      chip.className = 'chip';
+      chip.title = `${net.label || 'LAN'} · ${fullAddr} · bấm để sao chép`;
+      chip.innerHTML =
+        `<svg class="ic"><use href="#i-wifi" /></svg>${escapeHtml(net.address)}` +
+        (net.type === 'vpn' ? '<span class="tag">VPN</span>' : '');
+      chip.addEventListener('click', async () => {
         await swiftdesk.writeClipboard(fullAddr);
-        showToast(`Đã sao chép địa chỉ ${fullAddr}`, 'success');
+        showToast(`Đã sao chép ${fullAddr}`, 'success');
       });
-      elNetworkList.appendChild(item);
+      elNetworkList.appendChild(chip);
     }
+  }
+
+  function osIconId(platform: string | undefined): string {
+    return platform === 'darwin' ? 'i-apple' : platform === 'win32' ? 'i-windows' : 'i-monitor';
   }
 
   function renderSavedDevices(devices: SavedDevice[]): void {
     elSavedDevicesGrid.innerHTML = '';
-    if (!devices || devices.length === 0) {
-      elSavedDevicesGrid.innerHTML = `
-        <div class="empty-state">
-          Chưa có thiết bị nào được lưu.<br/>
-          Khi bạn kết nối điều khiển một máy bằng <strong>Mã ID</strong> hoặc <strong>IP</strong> thành công lần đầu tiên, máy đó sẽ tự động lưu tại đây để lần sau <strong>kết nối 1-chạm không cần nhập lại mật khẩu</strong>.
-        </div>
-      `;
-      return;
-    }
 
-    for (const dev of devices) {
-      const card = document.createElement('div');
-      card.className = 'device-card';
-
+    for (const dev of devices || []) {
       const isOnline = dev.online === true;
-      const statusClass = isOnline ? 'online' : 'offline';
-      const statusLabel = isOnline
-        ? `● Online ${dev.latencyMs ? `(${dev.latencyMs}ms)` : ''}`
-        : '○ Offline';
-      const osShort = dev.platform === 'darwin' ? 'Mac' : dev.platform === 'win32' ? 'Win' : 'PC';
       const isCloud =
         dev.connectionMode === 'cloud-id' || isCloudDeviceId(dev.ip) || isCloudDeviceId(dev.id);
-      const addrDisplay = isCloud
-        ? `Mã ID: ${dev.deviceId || dev.ip}`
-        : `${dev.ip}:${dev.port}`;
+      const addr = isCloud ? formatIdForDisplay(dev.deviceId || dev.ip) : `${dev.ip}:${dev.port}`;
       const lastDate = new Date(dev.lastConnectedAt).toLocaleString('vi-VN', {
         hour: '2-digit',
         minute: '2-digit',
@@ -501,34 +490,27 @@
         month: '2-digit',
       });
 
-      card.innerHTML = `
-        <div>
-          <div class="device-card-top">
-            <div class="device-title-row">
-              <div class="device-os-icon">${osShort}</div>
-              <div>
-                <div class="device-name">${escapeHtml(dev.name)}</div>
-                <div class="device-ip">${escapeHtml(addrDisplay)}</div>
-              </div>
-            </div>
-            <span class="device-status-badge ${statusClass}">${statusLabel}</span>
+      const tile = document.createElement('div');
+      tile.className = `tile${isOnline ? ' online' : ''}`;
+      tile.tabIndex = 0;
+      tile.setAttribute('role', 'button');
+      tile.title =
+        `${dev.name} · ${isOnline ? `Online${dev.latencyMs ? ` · ${dev.latencyMs} ms` : ''}` : 'Offline'}` +
+        ` · lần cuối ${lastDate}`;
+      tile.innerHTML = `
+        <div class="tile-top">
+          <div class="tile-os"><svg class="ic"><use href="#${osIconId(dev.platform)}" /></svg><span class="tile-dot"></span></div>
+          <div class="tile-actions">
+            <button class="tile-act btn-rename-saved" title="Đổi tên"><svg class="ic"><use href="#i-pencil" /></svg></button>
+            <button class="tile-act danger btn-delete-saved" title="Xoá"><svg class="ic"><use href="#i-trash" /></svg></button>
           </div>
+          <span class="tile-go"><svg class="ic"><use href="#i-play" /></svg></span>
         </div>
-
-        <div class="device-meta">
-          <span class="trust-pill">✓ Đã lưu xác thực 1-chạm</span>
-          <span>Lần cuối: ${lastDate}</span>
-        </div>
-
-        <div class="device-actions">
-          <button class="btn btn-accent btn-sm btn-connect-saved">⚡ Kết nối ngay</button>
-          <button class="btn btn-ghost btn-sm btn-rename-saved" title="Đổi tên gợi nhớ">Đổi tên</button>
-          <button class="btn btn-danger btn-sm btn-delete-saved" title="Xóa khỏi danh sách">✕</button>
-        </div>
+        <div class="tile-name">${escapeHtml(dev.name)}</div>
+        <div class="tile-id">${escapeHtml(addr)}</div>
       `;
 
-      const btnConnect = card.querySelector('.btn-connect-saved')!;
-      btnConnect.addEventListener('click', () => {
+      const connect = (): void => {
         if (isCloud) {
           connectViaCloudId({
             targetDeviceId: dev.deviceId || dev.ip || dev.id,
@@ -543,76 +525,126 @@
             trustToken: dev.trustToken || '',
           });
         }
+      };
+      tile.addEventListener('click', (e) => {
+        if ((e.target as Element).closest('.tile-actions, input')) return;
+        connect();
       });
-
-      const btnRename = card.querySelector('.btn-rename-saved')!;
-      btnRename.addEventListener('click', async () => {
-        const newName = prompt('Nhập tên gợi nhớ cho thiết bị này:', dev.name);
-        if (newName && newName.trim()) {
-          const updated = await swiftdesk.renameSavedDevice(dev.id, newName.trim());
-          currentConfig.savedDevices = updated;
-          renderSavedDevices(updated);
-          showToast('Đã cập nhật tên thiết bị', 'success');
+      tile.addEventListener('keydown', (e) => {
+        if (e.target !== tile) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          connect();
         }
       });
 
-      const btnDelete = card.querySelector('.btn-delete-saved')!;
-      btnDelete.addEventListener('click', async () => {
+      // Rename in place (window.prompt does not exist in Electron)
+      tile.querySelector('.btn-rename-saved')!.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nameEl = tile.querySelector('.tile-name') as HTMLElement;
+        const input = document.createElement('input');
+        input.className = 'tile-rename';
+        input.value = dev.name;
+        nameEl.replaceWith(input);
+        input.focus();
+        input.select();
+        let done = false;
+        const finish = async (save: boolean): Promise<void> => {
+          if (done) return;
+          done = true;
+          const newName = input.value.trim();
+          if (save && newName && newName !== dev.name) {
+            const updated = await swiftdesk.renameSavedDevice(dev.id, newName);
+            currentConfig.savedDevices = updated;
+            renderSavedDevices(updated);
+            showToast('Đã đổi tên thiết bị', 'success');
+          } else {
+            renderSavedDevices(currentConfig.savedDevices);
+          }
+        };
+        input.addEventListener('keydown', (ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Enter') finish(true);
+          if (ev.key === 'Escape') finish(false);
+        });
+        input.addEventListener('blur', () => finish(true));
+      });
+
+      tile.querySelector('.btn-delete-saved')!.addEventListener('click', async (e) => {
+        e.stopPropagation();
         const updated = await swiftdesk.removeSavedDevice(dev.id);
         currentConfig.savedDevices = updated;
         renderSavedDevices(updated);
-        showToast('Đã xóa thiết bị khỏi danh sách lưu', 'info');
+        showToast(`Đã xoá ${dev.name}`, 'info');
       });
 
-      elSavedDevicesGrid.appendChild(card);
+      elSavedDevicesGrid.appendChild(tile);
     }
+
+    // "+" always last: start a new connection
+    const add = document.createElement('button');
+    add.className = 'tile tile-add';
+    add.title = devices?.length ? 'Kết nối máy mới' : 'Máy bạn kết nối sẽ được lưu ở đây';
+    add.innerHTML = `<svg class="ic"><use href="#i-plus" /></svg>`;
+    add.addEventListener('click', () => elRemoteIpInput.focus());
+    elSavedDevicesGrid.appendChild(add);
   }
 
   function renderTrustedControllers(controllers: TrustedController[]): void {
     elTrustedList.innerHTML = '';
+    elTrustedCount.textContent = String(controllers?.length || 0);
     if (!controllers || controllers.length === 0) {
-      elTrustedList.innerHTML = `<div class="help-text">Chưa có thiết bị nào được cấp quyền truy cập nhanh vào máy này.</div>`;
+      elTrustedList.innerHTML = `<div class="empty-note">Chưa có thiết bị nào</div>`;
       return;
     }
 
     for (const c of controllers) {
       const row = document.createElement('div');
       row.className = 'trusted-item';
-      const lastUsed = new Date(c.lastUsedAt).toLocaleString('vi-VN');
+      const lastUsed = new Date(c.lastUsedAt).toLocaleString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+      });
       row.innerHTML = `
-        <div>
-          <strong>${escapeHtml(c.controllerName)}</strong>
-          <span class="help-text"> (${formatPlatform(c.platform)} • Kết nối gần nhất: ${lastUsed})</span>
+        <svg class="ic"><use href="#${osIconId(c.platform)}" /></svg>
+        <div class="trusted-name">${escapeHtml(c.controllerName)}
+          <span class="trusted-meta">${formatPlatform(c.platform)} · ${lastUsed}</span>
         </div>
-        <button class="btn btn-danger btn-sm">Thu hồi quyền</button>
+        <button class="icon-btn sm" title="Thu hồi quyền"><svg class="ic"><use href="#i-trash" /></svg></button>
       `;
       row.querySelector('button')!.addEventListener('click', async () => {
         const updated = await swiftdesk.revokeTrustedController(c.controllerId);
         currentConfig.trustedControllers = updated;
         renderTrustedControllers(updated);
-        showToast(`Đã thu hồi quyền truy cập tự động của ${c.controllerName}`, 'info');
+        showToast(`Đã thu hồi quyền của ${c.controllerName}`, 'info');
       });
       elTrustedList.appendChild(row);
     }
   }
 
   function renderActiveIncomingSessions(sessions: any[]): void {
-    if (!sessions || sessions.length === 0) {
+    hostingActive = !!sessions && sessions.length > 0;
+    updateCalm();
+    if (!hostingActive) {
       elIncomingBanner.classList.add('hidden');
       return;
     }
     elIncomingBanner.classList.remove('hidden');
     const first = sessions[0];
-    elIncomingTitle.textContent = `Thiết bị "${first.controllerName}" đang điều khiển máy của bạn`;
-    elIncomingSubtitle.textContent = `${first.remoteIp} • Xác thực: ${
-      first.authMethod === 'trust-token' ? 'Thiết bị tin cậy đã lưu' : 'Mật khẩu'
+    elIncomingTitle.textContent =
+      sessions.length > 1 ? `${sessions.length} thiết bị đang điều khiển máy này` : `${first.controllerName} đang điều khiển máy này`;
+    elIncomingSubtitle.textContent = `${first.remoteIp} · ${
+      first.authMethod === 'trust-token' ? 'thiết bị tin cậy' : 'mật khẩu'
     }`;
     elIncomingActions.innerHTML = '';
 
     for (const s of sessions) {
       const btn = document.createElement('button');
-      btn.className = 'btn btn-danger btn-sm';
-      btn.textContent = `Ngắt kết nối (${s.controllerName})`;
+      btn.className = 'pill-btn danger';
+      btn.title = `Ngắt kết nối ${s.controllerName}`;
+      btn.textContent = sessions.length > 1 ? `Ngắt · ${s.controllerName}` : 'Ngắt kết nối';
       btn.addEventListener('click', async () => {
         const remaining = await swiftdesk.disconnectSession(s.sessionId);
         renderActiveIncomingSessions(remaining);
@@ -3184,10 +3216,19 @@
     showToast(`Đã sao chép Mã ID: ${currentConfig.deviceId}`, 'success');
   });
 
+  function setPassVisible(visible: boolean): void {
+    elHostPassInput.type = visible ? 'text' : 'password';
+    elBtnTogglePass.innerHTML = `<svg class="ic"><use href="#${visible ? 'i-eye-off' : 'i-eye'}" /></svg>`;
+    elBtnTogglePass.title = visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu';
+  }
+
+  /** The ✓ button only appears while the field differs from the saved password. */
+  function updatePassDirty(): void {
+    elBtnSavePass.classList.toggle('hidden', !currentConfig || elHostPassInput.value === currentConfig.password);
+  }
+
   elBtnTogglePass.addEventListener('click', () => {
-    const isPass = elHostPassInput.type === 'password';
-    elHostPassInput.type = isPass ? 'text' : 'password';
-    elBtnTogglePass.textContent = isPass ? 'Ẩn' : 'Hiện';
+    setPassVisible(elHostPassInput.type === 'password');
   });
 
   elBtnRandomPass.addEventListener('click', async () => {
@@ -3195,9 +3236,9 @@
     if (res.success) {
       currentConfig = res.config;
       elHostPassInput.value = res.password;
-      elHostPassInput.type = 'text';
-      elBtnTogglePass.textContent = 'Ẩn';
-      showToast('Đã tạo và lưu mật khẩu ngẫu nhiên mới', 'success');
+      setPassVisible(true);
+      updatePassDirty();
+      showToast('Đã tạo mật khẩu mới', 'success');
     }
   });
 
@@ -3210,7 +3251,16 @@
     const res = await swiftdesk.setPassword(val);
     if (res.success) {
       currentConfig = res.config;
-      showToast('Đã cập nhật mật khẩu máy chủ thành công', 'success');
+      updatePassDirty();
+      showToast('Đã lưu mật khẩu', 'success');
+    }
+  });
+
+  elHostPassInput.addEventListener('input', updatePassDirty);
+  elHostPassInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!elBtnSavePass.classList.contains('hidden')) elBtnSavePass.click();
     }
   });
 
@@ -3296,6 +3346,121 @@
     }
   });
 
+  // --- Glass UI: shell behaviour ---
+  function formatIdForDisplay(id: string | undefined): string {
+    return String(id || '').replace(/-/g, ' ');
+  }
+
+  function renderCloudStatus(online: boolean, deviceId?: string): void {
+    elCloudStatusPill.classList.toggle('online', online);
+    elCloudStatusText.textContent = online ? 'Online' : 'Đang kết nối…';
+    elCloudStatusPill.title = online
+      ? `Mã ID ${deviceId || currentConfig?.deviceId || ''} sẵn sàng qua Internet`
+      : 'Đang kết nối máy chủ Mã ID…';
+  }
+
+  // Quality: icon buttons drive the (hidden) select the connection code reads; the choice is remembered
+  function renderQualitySeg(): void {
+    const value = elRemoteQualitySelect.value || 'ultra';
+    elQualitySeg.querySelectorAll<HTMLButtonElement>('button[data-q]').forEach((b) => {
+      const on = b.dataset.q === value;
+      b.classList.toggle('on', on);
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(on));
+    });
+  }
+
+  elQualitySeg.addEventListener('click', async (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>('button[data-q]');
+    if (!b || !b.dataset.q) return;
+    elRemoteQualitySelect.value = b.dataset.q;
+    renderQualitySeg();
+    const res = await swiftdesk.updateSettings({ defaultQuality: b.dataset.q as 'ultra' | 'balanced' | 'low' });
+    if (res.config) currentConfig = res.config;
+  });
+
+  // Drawers: settings and the user guide (all explanations live in the guide)
+  function openDrawer(drawer: HTMLElement): void {
+    for (const d of [elSettingsDrawer, elGuideDrawer]) {
+      const open = d === drawer;
+      d.classList.toggle('open', open);
+      d.setAttribute('aria-hidden', String(!open));
+    }
+    document.body.classList.add('drawer-open');
+  }
+
+  function closeDrawers(): void {
+    for (const d of [elSettingsDrawer, elGuideDrawer]) {
+      d.classList.remove('open');
+      d.setAttribute('aria-hidden', 'true');
+    }
+    document.body.classList.remove('drawer-open');
+  }
+
+  /** Lowercase without Vietnamese diacritics, so "tieng viet" finds "tiếng Việt". */
+  function foldText(text: string): string {
+    return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase();
+  }
+
+  function filterGuide(query: string): void {
+    const q = foldText(query.trim());
+    elGuideBody.querySelectorAll<HTMLDetailsElement>('details.acc').forEach((d) => {
+      const match = !q || foldText(d.textContent || '').includes(q);
+      d.classList.toggle('hidden', !match);
+      if (q && match) d.open = true;
+    });
+  }
+
+  function openGuide(sectionId?: string): void {
+    openDrawer(elGuideDrawer);
+    if (!sectionId) return;
+    const section = document.getElementById(sectionId) as HTMLDetailsElement | null;
+    if (!section) return;
+    elGuideSearch.value = '';
+    filterGuide('');
+    // Only the section that was asked about stays open
+    elGuideBody.querySelectorAll<HTMLDetailsElement>('details.acc').forEach((d) => (d.open = d === section));
+    section.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    section.classList.add('flash');
+    window.setTimeout(() => section.classList.remove('flash'), 1200);
+  }
+
+  elBtnOpenGuide.addEventListener('click', () => openGuide());
+  elBtnOpenSettings.addEventListener('click', () => openDrawer(elSettingsDrawer));
+  elBtnTrustedSummary.addEventListener('click', () => {
+    openDrawer(elSettingsDrawer);
+    document.getElementById('trusted-group')?.scrollIntoView({ block: 'nearest' });
+  });
+  elDrawerScrim.addEventListener('click', closeDrawers);
+  document.querySelectorAll('[data-close-drawer]').forEach((b) => b.addEventListener('click', closeDrawers));
+  document.addEventListener('click', (e) => {
+    const link = (e.target as Element).closest?.('[data-guide]') as HTMLElement | null;
+    if (!link) return;
+    e.preventDefault();
+    openGuide(link.dataset.guide);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('drawer-open') && elViewerOverlay.classList.contains('hidden')) {
+      closeDrawers();
+    }
+  });
+  elGuideSearch.addEventListener('input', () => filterGuide(elGuideSearch.value));
+
+  // Background: the drifting color pauses while nobody is looking at SwiftDesk (window not in front,
+  // hidden) or while this machine is being controlled, so glass panels aren't re-blurred every frame
+  // during a remote session or a game. The main screen isn't painted at all behind the viewer.
+  let hostingActive = false;
+  function updateCalm(): void {
+    document.body.classList.toggle('calm', hostingActive || document.hidden || !document.hasFocus());
+  }
+  window.addEventListener('focus', updateCalm);
+  window.addEventListener('blur', updateCalm);
+  document.addEventListener('visibilitychange', updateCalm);
+  new MutationObserver(() => {
+    document.body.classList.toggle('viewing', !elViewerOverlay.classList.contains('hidden'));
+  }).observe(elViewerOverlay, { attributes: true, attributeFilter: ['class'] });
+  updateCalm();
+
   // --- Register IPC Listeners from Main Process ---
   swiftdesk.onStartHostWebRTC((data: any) => {
     startHostWebRTCSession(data);
@@ -3327,9 +3492,7 @@
   });
 
   swiftdesk.onCloudStatus((status: { online: boolean; deviceId: string }) => {
-    elCloudStatusText.textContent = status.online
-      ? `🌐 Cloud ID Online (${status.deviceId})`
-      : 'Đang kết nối lại Cloud ID...';
+    renderCloudStatus(status.online, status.deviceId);
   });
 
   // --- Bootstrap on Load ---
@@ -3340,9 +3503,7 @@
     localNetworks = boot.networks || [];
     captureAvailable = await swiftdesk.isCaptureAvailable().catch(() => false);
 
-    if (boot.cloudOnline) {
-      elCloudStatusText.textContent = `🌐 Cloud ID Online (${currentConfig.deviceId})`;
-    }
+    renderCloudStatus(!!boot.cloudOnline, currentConfig.deviceId);
 
     if (
       boot.platform === 'darwin' &&

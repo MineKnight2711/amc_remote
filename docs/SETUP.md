@@ -58,10 +58,14 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibil
 
 Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`, `npm run mac:loginwindow:uninstall`.
 
-## 2. Dùng khi điều khiển Mac từ Windows
+## 2. Dùng app
+
+Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LAN), **Kết nối** (nhập Mã ID/IP, chọn chất lượng ⚡/⚖/🍃) và **Thiết bị của bạn** (bấm vào thẻ để kết nối 1 chạm, rê chuột vào thẻ để đổi tên/xoá). Cài đặt nằm ở nút **⚙**, mọi giải thích nằm ở nút **?** (Hướng dẫn sử dụng, có ô tìm kiếm); dấu **?** nhỏ trên mỗi khối mở đúng mục liên quan.
+
+### Khi điều khiển Mac từ Windows
 
 - **Ctrl trái** = ⌘ (copy/dán/undo). **Ctrl phải** = Control thật (dừng lệnh Terminal: Ctrl phải + C). Có nút "Dừng lệnh Terminal" trong menu ⌨.
-- **Clipboard hai chiều:** copy ở máy nào cũng dán được ở máy kia (Ctrl trái + V trên Mac, Ctrl + V trên Windows). Nút clipboard trên toolbar nháy xanh khi vừa nhận nội dung từ máy đích. Máy đích phải bật "Cho phép đồng bộ Clipboard". Nếu macOS hỏi quyền cho SwiftDesk dán từ app khác, chọn Cho phép.
+- **Clipboard hai chiều:** copy ở máy nào cũng dán được ở máy kia (Ctrl trái + V trên Mac, Ctrl + V trên Windows). Nút clipboard trên toolbar nháy xanh khi vừa nhận nội dung từ máy đích. Máy đích phải bật **⚙ Cài đặt → Đồng bộ clipboard**. Nếu macOS hỏi quyền cho SwiftDesk dán từ app khác, chọn Cho phép.
 - **Gõ tiếng Việt:** khuyến nghị chỉ bật bộ gõ ở **một** máy. Bật EVKey trên máy điều khiển cũng được: SwiftDesk gửi đúng ký tự đã ghép ("â", "ệ"…) sang máy đích. Nếu vẫn thấy lỗi dấu khi bật cả hai máy, tắt bộ gõ trên máy đích.
 - **Độ phân giải:** chọn **"Vừa khung xem"** (mặc định). Máy đích sẽ gửi đúng bằng số pixel thật của khung xem, nên hình hiển thị 1:1, chữ nét nhất, và tự đổi theo khi bạn kéo to/nhỏ cửa sổ.
 - **Muốn thấy đúng 2560×1440:** bấm **Toàn màn hình**. Toolbar tự ẩn để màn hình Mac chiếm trọn màn hình; đưa chuột sát mép trên để hiện lại. Ở chế độ cửa sổ, thanh tiêu đề + toolbar + taskbar chiếm chỗ nên khung xem luôn nhỏ hơn màn hình (vd 2218×1248 trên màn 2560×1440 scale 150%), và có viền đen hai bên do tỉ lệ khung khác 16:9.

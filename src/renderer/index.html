@@ -7,244 +7,307 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Main Application Shell -->
-  <div id="app-shell" class="app-shell">
-    <!-- Top Header / Status Bar -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-logo">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-            <line x1="8" y1="21" x2="16" y2="21"></line>
-            <line x1="12" y1="17" x2="12" y2="21"></line>
-          </svg>
-        </div>
-        <div>
-          <div class="brand-title">SwiftDesk <span class="badge-pro">Cloud ID &amp; 60FPS P2P</span></div>
-          <div class="brand-subtitle">Điều khiển xuyên mạng Internet bằng Mã ID (Không cần VPN) hoặc IP LAN</div>
-        </div>
-      </div>
+  <!-- Icon set: one stroke style everywhere; used as <svg class="ic"><use href="#i-name" /></svg> -->
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a18 18 0 0 1-2.6 3.6M6.6 6.6A17.6 17.6 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" /></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5v.01" /></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1" /><path d="M16 5h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2" /></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /></symbol>
+    <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /><path d="M9 12l2 2 4-4" /></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z" /></symbol>
+    <symbol id="i-balance" viewBox="0 0 24 24"><path d="M12 3v18M7 21h10M5 7h14M5 7l-3 7a3.5 3.5 0 0 0 6 0zM19 7l-3 7a3.5 3.5 0 0 0 6 0z" /></symbol>
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10z" /><path d="M2 21c0-3 1.9-5.4 5.1-6" /></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.6 1.3 6.7L12 17.4l-6 3.4 1.3-6.7-5-4.6 6.8-.8z" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+    <symbol id="i-apple" viewBox="0 0 24 24"><path d="M16.5 12.6c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.2-2.8.9-3.5.9s-1.8-.8-3-.8C7 7.3 5.5 8.2 4.7 9.7c-1.7 2.9-.4 7.2 1.2 9.6.8 1.1 1.7 2.4 3 2.4 1.2 0 1.6-.8 3.1-.8 1.4 0 1.8.8 3 .8 1.3 0 2.1-1.2 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7 0 0-2.6-1-2.7-4.1zM14.3 5.6c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3z" /></symbol>
+    <symbol id="i-windows" viewBox="0 0 24 24"><path d="M3 5.5l7.5-1v7H3zM12 4.3L21 3v8.5h-9zM3 12.5h7.5v7L3 18.5zM12 12.5h9V21l-9-1.3z" /></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01" /></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10" /></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01" /></symbol>
+    <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01" /><path d="M17.3 5H6.7a4 4 0 0 0-3.96 3.43L2 14.6A3 3 0 0 0 7.4 16.9L9 15h6l1.6 1.9a3 3 0 0 0 5.4-2.3l-.74-6.17A4 4 0 0 0 17.3 5z" /></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></symbol>
+    <symbol id="i-tray" viewBox="0 0 24 24"><path d="M3 13h5l2 3h4l2-3h5M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z" /></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" /></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="M21 16l-5-5L5 20" /></symbol>
+    <symbol id="i-signal" viewBox="0 0 24 24"><path d="M4 20v-4M9 20v-8M14 20V8M19 20V4" /></symbol>
+  </svg>
 
-      <div class="topbar-status">
-        <div class="status-pill online" id="cloud-status-pill">
-          <span class="status-dot" id="cloud-status-dot"></span>
-          <span id="cloud-status-text">🌐 Cloud ID Sẵn sàng (Mọi mạng)</span>
-        </div>
-        <div class="status-pill" id="os-badge-pill">
-          <span id="os-badge-text">Windows</span>
-        </div>
+  <!-- Ambient color behind the glass (drifts slowly; paused when SwiftDesk isn't in front) -->
+  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <div id="app-shell" class="app-shell">
+    <header class="topbar glass">
+      <div class="brand-logo"><svg class="ic"><use href="#i-monitor" /></svg></div>
+      <div class="brand-title">SwiftDesk</div>
+      <div class="topbar-spacer"></div>
+      <div class="status-pill" id="cloud-status-pill" title="Kết nối Mã ID qua Internet">
+        <span class="status-dot" id="cloud-status-dot"></span>
+        <span id="cloud-status-text">Đang kết nối…</span>
       </div>
+      <button id="btn-open-guide" class="icon-btn" title="Hướng dẫn sử dụng"><svg class="ic"><use href="#i-help" /></svg></button>
+      <button id="btn-open-settings" class="icon-btn" title="Cài đặt"><svg class="ic"><use href="#i-settings" /></svg></button>
     </header>
 
-    <!-- macOS Permission Banner (Hidden on Windows or when granted) -->
-    <div id="mac-permission-banner" class="alert-banner hidden">
-      <div class="alert-content">
-        <strong>Cần cấp quyền trên macOS:</strong> Để điều khiển chuột/bàn phím và ghi hình màn hình trên macOS, vui lòng cấp quyền <em>Accessibility</em> và <em>Screen Recording</em> trong System Settings.
-      </div>
-      <button id="btn-mac-permissions" class="btn btn-sm btn-warning">Kiểm tra &amp; Cấp quyền</button>
+    <!-- macOS permissions missing -->
+    <div id="mac-permission-banner" class="banner glass warn hidden">
+      <svg class="ic"><use href="#i-alert" /></svg>
+      <span class="banner-text">Cần cấp quyền ghi màn hình &amp; điều khiển trên macOS</span>
+      <button id="btn-mac-permissions" class="pill-btn">Cấp quyền</button>
+      <button class="icon-btn sm" data-guide="guide-mac" title="Hướng dẫn"><svg class="ic"><use href="#i-help" /></svg></button>
     </div>
 
-    <!-- Active Incoming Session Banner -->
-    <div id="incoming-session-banner" class="incoming-banner hidden">
-      <div class="incoming-info">
-        <span class="pulse-ring"></span>
-        <div>
-          <strong id="incoming-title">Đang có thiết bị điều khiển máy của bạn</strong>
-          <div id="incoming-subtitle" class="incoming-sub">Đã xác thực bảo mật</div>
-        </div>
+    <!-- Someone is controlling this machine -->
+    <div id="incoming-session-banner" class="banner glass live hidden">
+      <span class="pulse-ring"></span>
+      <div class="banner-text">
+        <strong id="incoming-title">Đang có thiết bị điều khiển máy của bạn</strong>
+        <span id="incoming-subtitle" class="banner-sub"></span>
       </div>
-      <div id="incoming-session-actions" class="incoming-actions"></div>
+      <div id="incoming-session-actions" class="banner-actions"></div>
     </div>
 
-    <!-- Main 2-Column Workspace -->
-    <main class="workspace-grid">
-      <!-- LEFT COLUMN: THIS COMPUTER (HOST CREDENTIALS & SETTINGS) -->
-      <section class="panel host-panel">
-        <div class="panel-header">
-          <div>
-            <h2>Máy tính của bạn (Host)</h2>
-            <p class="panel-desc">Dùng <strong>Mã ID</strong> dưới đây để điều khiển máy này từ bất kỳ mạng Internet nào</p>
-          </div>
+    <main class="home">
+      <!-- THIS MACHINE -->
+      <section class="card glass me-card">
+        <div class="card-head">
+          <div class="eyebrow"><svg class="ic"><use href="#i-monitor" /></svg>Máy này</div>
+          <button class="help-dot" data-guide="guide-host" title="Mã ID & mật khẩu dùng thế nào?"><svg class="ic"><use href="#i-help" /></svg></button>
         </div>
-
-        <!-- Prominent Cloud Device ID Card (No VPN Needed!) -->
-        <div class="cloud-id-card" id="btn-copy-cloud-id" title="Nhấn để sao chép Mã ID của máy này">
-          <div class="cloud-id-top">
-            <span class="cloud-id-label">🌐 MÃ ID KẾT NỐI QUA INTERNET (KHÔNG CẦN VPN)</span>
-            <span class="copy-tag">Sao chép ID</span>
-          </div>
-          <div class="cloud-id-value" id="host-cloud-id">--- --- ---</div>
-          <div class="cloud-id-sub">
-            Tên máy: <strong id="host-device-name">Đang tải...</strong> • Port LAN: <span id="host-port-display">9876</span>
-          </div>
+        <div id="host-device-name" class="me-name">…</div>
+        <button id="btn-copy-cloud-id" class="id-block" title="Sao chép Mã ID">
+          <span id="host-cloud-id" class="id-value">--- --- ---</span>
+          <span class="icon-btn"><svg class="ic"><use href="#i-copy" /></svg></span>
+        </button>
+        <div class="pass-field" title="Mật khẩu của máy này">
+          <svg class="ic dim"><use href="#i-lock" /></svg>
+          <input type="password" id="host-password-input" class="pass-input" placeholder="Mật khẩu" autocomplete="off" spellcheck="false" />
+          <button id="btn-save-pass" class="mini-btn save hidden" title="Lưu mật khẩu (Enter)"><svg class="ic"><use href="#i-check" /></svg></button>
+          <button id="btn-toggle-pass" class="mini-btn" title="Hiện mật khẩu"><svg class="ic"><use href="#i-eye" /></svg></button>
+          <button id="btn-random-pass" class="mini-btn" title="Tạo mật khẩu mới"><svg class="ic"><use href="#i-refresh" /></svg></button>
         </div>
-
-        <!-- Password Setup Card -->
-        <div class="section-block password-card">
-          <div class="section-label-row">
-            <span class="section-label">Mật khẩu cố định (Truy cập 1 lần đầu)</span>
-            <span class="badge-hint">Lưu tự động sau lần đầu</span>
-          </div>
-          <div class="password-input-group">
-            <input
-              type="password"
-              id="host-password-input"
-              class="input-control mono-input"
-              placeholder="Nhập mật khẩu bảo vệ..."
-              autocomplete="off"
-            />
-            <button id="btn-toggle-pass" class="btn btn-ghost" title="Hiện / Ẩn mật khẩu">Hiện</button>
-            <button id="btn-random-pass" class="btn btn-ghost" title="Tạo mật khẩu ngẫu nhiên">Ngẫu nhiên</button>
-            <button id="btn-save-pass" class="btn btn-primary">Lưu</button>
-          </div>
-          <p class="help-text">
-            Nhập đúng mật khẩu này ở lần kết nối đầu tiên, thiết bị sẽ được lưu để các lần sau kết nối 1-chạm không cần nhập lại.
-          </p>
+        <div class="chips">
+          <div id="network-list" class="chip-list"></div>
+          <button id="btn-refresh-net" class="chip chip-icon" title="Làm mới địa chỉ IP"><svg class="ic"><use href="#i-refresh" /></svg></button>
         </div>
-
-        <!-- Local LAN IP Addresses (Optional for same Wi-Fi) -->
-        <div class="section-block">
-          <div class="section-label-row">
-            <span class="section-label">Địa chỉ IP nội bộ (Tùy chọn khi chung mạng LAN)</span>
-            <button id="btn-refresh-net" class="btn btn-icon" title="Làm mới danh sách IP mạng">
-              ↻ Làm mới
-            </button>
-          </div>
-          <div id="network-list" class="network-list">
-            <!-- Populated dynamically -->
-          </div>
-        </div>
-
-        <!-- Startup & System Settings -->
-        <div class="section-block settings-card">
-          <div class="section-label-row">
-            <span class="section-label">Cấu hình khởi động &amp; Hệ thống</span>
-          </div>
-
-          <label class="toggle-row">
-            <div>
-              <div class="toggle-title">Khởi động cùng Windows &amp; macOS</div>
-              <div class="toggle-desc">Tự động mở ngầm ở khay hệ thống ngay khi bật máy</div>
-            </div>
-            <input type="checkbox" id="chk-autostart" class="toggle-checkbox" checked />
-          </label>
-
-          <label class="toggle-row">
-            <div>
-              <div class="toggle-title">Thu nhỏ xuống System Tray khi đóng cửa sổ</div>
-              <div class="toggle-desc">Giữ kết nối luôn sẵn sàng 24/7 ngay cả khi tắt giao diện</div>
-            </div>
-            <input type="checkbox" id="chk-minimize-tray" class="toggle-checkbox" checked />
-          </label>
-
-          <label class="toggle-row">
-            <div>
-              <div class="toggle-title">Đồng bộ Clipboard 2 chiều</div>
-              <div class="toggle-desc">Cho phép sao chép văn bản nhanh giữa 2 máy</div>
-            </div>
-            <input type="checkbox" id="chk-clipboard-sync" class="toggle-checkbox" checked />
-          </label>
-
-          <div class="inline-form-row">
-            <div class="form-field">
-              <label for="input-device-name">Đổi tên máy</label>
-              <input type="text" id="input-device-name" class="input-control input-sm" />
-            </div>
-            <div class="form-field form-field-port">
-              <label for="input-listen-port">Port</label>
-              <input type="number" id="input-listen-port" class="input-control input-sm" min="1024" max="65535" />
-            </div>
-            <button id="btn-save-host-cfg" class="btn btn-secondary btn-sm">Áp dụng</button>
-          </div>
-        </div>
+        <button id="btn-trusted-summary" class="trust-summary" title="Thiết bị được vào máy này không cần mật khẩu">
+          <svg class="ic"><use href="#i-shield-check" /></svg>
+          <span id="trusted-count">0</span>
+          <span class="dim">tin cậy</span>
+        </button>
       </section>
 
-      <!-- RIGHT COLUMN: REMOTE CONTROL & SAVED DEVICES -->
-      <section class="panel remote-panel">
-        <!-- Quick Connect Box -->
-        <div class="connect-card">
-          <div class="panel-header">
-            <div>
-              <h2>Điều khiển thiết bị khác (Qua Mã ID hoặc IP)</h2>
-              <p class="panel-desc">
-                Nhập <strong>Mã ID 9 số</strong> (VD: <code>482-910-375</code>) để kết nối qua Internet không cần VPN, hoặc nhập IP LAN
-              </p>
-            </div>
-          </div>
-
-          <form id="connect-form" class="connect-form">
-            <div class="connect-inputs-row">
-              <div class="form-field flex-2">
-                <label for="remote-ip-input">Mã ID máy đích (hoặc IP:Port)</label>
-                <input
-                  type="text"
-                  id="remote-ip-input"
-                  class="input-control mono-input input-lg"
-                  placeholder="VD: 482-910-375 (hoặc 192.168.1.50)"
-                  required
-                />
+      <div class="home-right">
+        <!-- CONNECT -->
+        <section class="card glass connect-card">
+          <form id="connect-form" class="connect-form" autocomplete="off">
+            <label class="big-input" title="Mã ID 9 số, hoặc IP:Port khi cùng mạng LAN">
+              <svg class="ic"><use href="#i-globe" /></svg>
+              <input type="text" id="remote-ip-input" placeholder="Mã ID hoặc IP" spellcheck="false" required />
+            </label>
+            <button type="submit" id="btn-connect-now" class="go-btn" title="Kết nối">
+              <svg class="ic"><use href="#i-arrow" /></svg>
+              <span>Kết nối</span>
+            </button>
+            <div class="connect-sub">
+              <label class="field" title="Mật khẩu của máy kia (chỉ cần lần đầu)">
+                <svg class="ic dim"><use href="#i-lock" /></svg>
+                <input type="password" id="remote-password-input" placeholder="Mật khẩu" autocomplete="off" />
+              </label>
+              <div id="quality-seg" class="seg" role="radiogroup" title="Chất lượng hình">
+                <button type="button" data-q="ultra" title="Ultra · 60 FPS, nét nhất"><svg class="ic"><use href="#i-bolt" /></svg><span>Ultra</span></button>
+                <button type="button" data-q="balanced" title="Cân bằng · 60 FPS"><svg class="ic"><use href="#i-balance" /></svg><span>Cân bằng</span></button>
+                <button type="button" data-q="low" title="Tiết kiệm mạng · 30 FPS"><svg class="ic"><use href="#i-leaf" /></svg><span>Tiết kiệm</span></button>
               </div>
-
-              <div class="form-field flex-1">
-                <label for="remote-password-input">Mật khẩu (Lần đầu)</label>
-                <input
-                  type="password"
-                  id="remote-password-input"
-                  class="input-control mono-input input-lg"
-                  placeholder="Nhập mật khẩu..."
-                />
-              </div>
-
-              <div class="form-field">
-                <label for="remote-quality-select">Chất lượng &amp; Tốc độ</label>
-                <select id="remote-quality-select" class="input-control input-lg">
-                  <option value="ultra">⚡ 60 FPS Siêu Mượt (Ultra)</option>
-                  <option value="balanced">🚀 60 FPS Cân Bằng</option>
-                  <option value="low">🌐 30 FPS Tiết Kiệm Mạng</option>
-                </select>
-              </div>
+              <!-- The value the connection code reads; driven by the buttons above -->
+              <select id="remote-quality-select" class="visually-hidden" tabindex="-1" aria-hidden="true">
+                <option value="ultra">Ultra</option>
+                <option value="balanced">Cân bằng</option>
+                <option value="low">Tiết kiệm</option>
+              </select>
             </div>
-
-            <div class="connect-actions-row">
-              <div id="connect-status-msg" class="connect-status-msg"></div>
-              <button type="submit" id="btn-connect-now" class="btn btn-accent btn-lg">
-                <span>Kết nối &amp; Điều khiển ngay</span>
-              </button>
-            </div>
+            <div id="connect-status-msg" class="connect-status-msg"></div>
           </form>
-        </div>
+        </section>
 
-        <!-- Saved Devices List (1-Click Reconnect without password) -->
-        <div class="saved-devices-section">
-          <div class="panel-header">
-            <div>
-              <h2>Thiết bị đã lưu (Kết nối 1-Chạm)</h2>
-              <p class="panel-desc">
-                Các máy đã kết nối 1 lần sẽ tự động lưu Mã ID tại đây — nhấn <strong>⚡ Kết nối ngay</strong> không cần nhập lại mật khẩu
-              </p>
-            </div>
-            <button id="btn-ping-saved" class="btn btn-icon" title="Kiểm tra trạng thái Online của các máy đã lưu">
-              ↻ Kiểm tra Online
-            </button>
+        <!-- SAVED DEVICES -->
+        <section class="card glass devices-card">
+          <div class="card-head">
+            <div class="eyebrow"><svg class="ic"><use href="#i-star" /></svg>Thiết bị của bạn</div>
+            <button id="btn-ping-saved" class="icon-btn sm" title="Kiểm tra online"><svg class="ic"><use href="#i-refresh" /></svg></button>
           </div>
-
-          <div id="saved-devices-grid" class="saved-devices-grid">
-            <!-- Populated dynamically -->
-          </div>
-        </div>
-
-        <!-- Trusted Controllers Section -->
-        <div class="trusted-section">
-          <div class="section-label-row">
-            <span class="section-label">Thiết bị đã được cấp quyền điều khiển máy này</span>
-          </div>
-          <div id="trusted-controllers-list" class="trusted-list">
-            <!-- Populated dynamically -->
-          </div>
-        </div>
-      </section>
+          <div id="saved-devices-grid" class="tiles"></div>
+        </section>
+      </div>
     </main>
   </div>
+
+  <!-- ===================== DRAWERS ===================== -->
+  <div id="drawer-scrim" class="drawer-scrim"></div>
+
+  <aside id="settings-drawer" class="drawer glass" aria-hidden="true">
+    <header class="drawer-head">
+      <svg class="ic"><use href="#i-settings" /></svg>
+      <h3>Cài đặt</h3>
+      <span id="os-badge-text" class="drawer-sub"></span>
+      <button class="icon-btn sm" data-close-drawer title="Đóng"><svg class="ic"><use href="#i-x" /></svg></button>
+    </header>
+    <div class="drawer-body">
+      <div class="group">
+        <label class="switch-row" title="Mở ngầm ở khay hệ thống khi bật máy">
+          <svg class="ic"><use href="#i-power" /></svg><span>Khởi động cùng máy</span>
+          <input type="checkbox" id="chk-autostart" class="switch" />
+        </label>
+        <label class="switch-row" title="Giữ SwiftDesk chạy ngầm khi đóng cửa sổ">
+          <svg class="ic"><use href="#i-tray" /></svg><span>Đóng → thu về khay</span>
+          <input type="checkbox" id="chk-minimize-tray" class="switch" />
+        </label>
+        <label class="switch-row" title="Sao chép ở máy này, dán ở máy kia và ngược lại">
+          <svg class="ic"><use href="#i-clipboard" /></svg><span>Đồng bộ clipboard</span>
+          <input type="checkbox" id="chk-clipboard-sync" class="switch" />
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Máy này</div>
+        <label class="field" title="Tên hiển thị trên máy khác">
+          <svg class="ic dim"><use href="#i-monitor" /></svg>
+          <input type="text" id="input-device-name" placeholder="Tên máy" />
+        </label>
+        <div class="field-row">
+          <label class="field" title="Cổng kết nối trực tiếp trong mạng LAN">
+            <svg class="ic dim"><use href="#i-plug" /></svg>
+            <input type="number" id="input-listen-port" min="1024" max="65535" placeholder="Port" />
+          </label>
+          <button id="btn-save-host-cfg" class="pill-btn primary">Áp dụng</button>
+        </div>
+        <div class="group-note">Port LAN đang dùng: <span id="host-port-display">9876</span></div>
+      </div>
+
+      <div class="group" id="trusted-group">
+        <div class="group-title"><svg class="ic"><use href="#i-shield-check" /></svg>Thiết bị tin cậy</div>
+        <div id="trusted-controllers-list" class="trusted-list"></div>
+      </div>
+    </div>
+  </aside>
+
+  <aside id="guide-drawer" class="drawer glass" aria-hidden="true">
+    <header class="drawer-head">
+      <svg class="ic"><use href="#i-book" /></svg>
+      <h3>Hướng dẫn sử dụng</h3>
+      <button class="icon-btn sm" data-close-drawer title="Đóng"><svg class="ic"><use href="#i-x" /></svg></button>
+    </header>
+    <label class="search">
+      <svg class="ic dim"><use href="#i-search" /></svg>
+      <input id="guide-search" type="search" placeholder="Tìm trong hướng dẫn…" />
+    </label>
+    <div id="guide-body" class="drawer-body guide">
+      <details class="acc" id="guide-start" open>
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-arrow" /></svg></span>Kết nối lần đầu</summary>
+        <div class="acc-body"><ul>
+          <li>Nhập <b>Mã ID 9 số</b> của máy kia vào ô <b>Mã ID hoặc IP</b>, rồi bấm <b>Kết nối</b>. Không cần VPN: hai máy ở hai mạng khác nhau vẫn kết nối được.</li>
+          <li>Lần đầu, nhập <b>mật khẩu của máy kia</b>. Sau đó máy được lưu ở <b>Thiết bị của bạn</b>: lần sau chỉ cần bấm vào thẻ, không cần mật khẩu.</li>
+          <li>Cùng mạng Wi-Fi/LAN: có thể nhập <b>IP:Port</b> (ví dụ <code>192.168.1.50:9876</code>) thay cho Mã ID.</li>
+          <li>Chấm xanh trên thẻ = máy đang online. Nút <b>⟳</b> ở góc kiểm tra lại.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-host">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-monitor" /></svg></span>Máy này: Mã ID &amp; mật khẩu</summary>
+        <div class="acc-body"><ul>
+          <li>Đưa <b>Mã ID</b> và <b>mật khẩu</b> của máy này cho người cần điều khiển nó. Bấm vào Mã ID để sao chép.</li>
+          <li>Mật khẩu chỉ dùng cho lần kết nối đầu tiên. Sửa trực tiếp trong ô rồi bấm <b>✓</b> (hoặc Enter); <b>⟳</b> tạo mật khẩu ngẫu nhiên mới.</li>
+          <li>Thiết bị đã vào thành công được ghi nhớ là <b>tin cậy</b>. Xem và <b>thu hồi</b> trong <b>Cài đặt → Thiết bị tin cậy</b>.</li>
+          <li>Chip <b>IP</b> là địa chỉ trong mạng LAN của máy này (bấm để sao chép).</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-quality">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-image" /></svg></span>Chất lượng hình &amp; độ phân giải</summary>
+        <div class="acc-body"><ul>
+          <li><b>⚡ Ultra</b>: 60 FPS, nét nhất. <b>⚖ Cân bằng</b>: 60 FPS, nhẹ mạng hơn. <b>🍃 Tiết kiệm</b>: 30 FPS cho mạng yếu.</li>
+          <li>Khi đang điều khiển, ô độ phân giải <b>Vừa khung xem</b> (mặc định) truyền đúng bằng khung nhìn nên chữ nét nhất.</li>
+          <li><b>Toàn màn hình</b>: thanh công cụ tự ẩn; đưa chuột sát mép trên để hiện lại.</li>
+          <li>Bấm vào ô <b>FPS / ping</b> trên thanh công cụ để sao chép thông tin chẩn đoán khi cần báo lỗi.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-keys">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-keyboard" /></svg></span>Bàn phím, Ctrl ↔ ⌘, tiếng Việt</summary>
+        <div class="acc-body"><ul>
+          <li>Điều khiển Mac từ Windows: <kbd>Ctrl trái</kbd> = ⌘ (copy, dán, hoàn tác). <kbd>Ctrl phải</kbd> = Control thật (ví dụ <kbd>Ctrl phải</kbd>+<kbd>C</kbd> dừng lệnh Terminal).</li>
+          <li>Trên Windows, <b>Bắt toàn bộ bàn phím</b> gửi cả Win, Alt+Tab, Win+C… sang máy kia. Bấm chuột ra ngoài cửa sổ để nhả.</li>
+          <li>Gõ tiếng Việt: nên bật bộ gõ ở <b>một</b> máy. SwiftDesk gửi đúng chữ đã ghép (â, ệ…) nếu bộ gõ ở máy này.</li>
+          <li>Menu ⌨ trên thanh công cụ có Alt+Tab, phím Win/Spotlight, kiểu con trỏ và các tuỳ chọn trên.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-clipboard">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-clipboard" /></svg></span>Clipboard 2 chiều</summary>
+        <div class="acc-body"><ul>
+          <li>Copy ở máy nào cũng dán được ở máy kia. Nút clipboard trên thanh công cụ nháy xanh khi vừa nhận nội dung.</li>
+          <li>Máy được điều khiển phải bật <b>Cài đặt → Đồng bộ clipboard</b>. Tối đa khoảng 60 KB văn bản.</li>
+          <li>macOS có thể hỏi cho SwiftDesk dán từ ứng dụng khác: chọn <b>Cho phép</b>.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-game">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-gamepad" /></svg></span>Chơi game</summary>
+        <div class="acc-body"><ul>
+          <li>Bấm nút <b>🎮</b> trên thanh công cụ: chuột được khoá vào màn hình để xoay camera.</li>
+          <li>Nhả chuột: <kbd>Esc</kbd> (Esc vẫn được gửi vào game) hoặc <kbd>Ctrl</kbd>+<kbd>Alt</kbd>. Bấm vào màn hình để khoá lại.</li>
+          <li>Độ nhạy camera: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>−</kbd> ngay trong game.</li>
+          <li>Mượt hơn: để game ở <b>Borderless / Windowed</b>, giới hạn 60 FPS để GPU không chạy 99%, chọn ⚖ Cân bằng nếu mạng yếu.</li>
+          <li>Game có anti-cheat cấp kernel (ví dụ Valorant) có thể bỏ qua chuột/phím từ xa.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-mac">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-apple" /></svg></span>macOS: quyền &amp; màn hình khoá</summary>
+        <div class="acc-body"><ul>
+          <li>Cấp quyền cho <b>SwiftDesk</b> trong System Settings → Privacy &amp; Security: <b>Screen &amp; System Audio Recording</b> và <b>Accessibility</b> (macOS mới: <b>Device Control and Data Access</b>). Sau đó mở lại app.</li>
+          <li>Điều khiển cả khi chưa đăng nhập: chạy <code>npm run mac:loginwindow</code> (một lần).</li>
+          <li>Gõ mật khẩu ở màn hình khoá: <code>npm run mac:helper</code>, thêm <code>swiftdesk-input-helper</code> vào Device Control and Data Access, rồi <code>npm run mac:helper:restart</code>. Build lại helper thì phải cấp quyền lại.</li>
+          <li>Đừng <b>Shut Down</b> máy Mac nếu cần vào từ xa: dùng Sleep.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-admin">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-shield" /></svg></span>Windows: Chế độ Admin</summary>
+        <div class="acc-body"><ul>
+          <li>Cửa sổ chạy quyền Administrator (Legion Zone, Command Prompt Admin, Task Manager…) chặn chuột/phím từ app thường: màn hình như bị đơ.</li>
+          <li>Bật một lần, tại chính máy đó: <code>npm run win:admin</code> rồi bấm <b>Yes</b> trên hộp thoại UAC. Từ đó SwiftDesk luôn chạy quyền Admin, không hỏi lại.</li>
+          <li>Xem trạng thái: <code>npm run win:admin:status</code> · Gỡ: <code>npm run win:admin:uninstall</code>.</li>
+          <li>Hộp thoại UAC và màn hình khoá Windows vẫn chưa điều khiển được.</li>
+        </ul></div>
+      </details>
+
+      <details class="acc" id="guide-troubleshoot">
+        <summary><span class="acc-ic"><svg class="ic"><use href="#i-alert" /></svg></span>Khắc phục sự cố</summary>
+        <div class="acc-body"><ul>
+          <li><b>Chậm, chỉ vài FPS, chữ "Relay"</b>: hai mạng không nối thẳng được (P2P). Thử mạng khác hoặc dùng IP LAN khi chung mạng.</li>
+          <li><b>"Thiết bị không phản hồi"</b>: máy kia chưa mở SwiftDesk, đang tắt/ngủ sâu, hoặc mất mạng.</li>
+          <li><b>Chuột/phím đơ ở một cửa sổ</b>: cửa sổ đó chạy quyền Admin, xem <b>Windows: Chế độ Admin</b>.</li>
+          <li><b>FPS thấp khi chơi game</b>: giới hạn FPS của game, chọn độ phân giải thấp hơn.</li>
+          <li>Log: Windows <code>%APPDATA%\SwiftDesk\logs</code> · macOS <code>~/Library/Logs/SwiftDesk</code>.</li>
+        </ul></div>
+      </details>
+    </div>
+  </aside>
 
   <!-- FULLSCREEN / OVERLAY REMOTE DESKTOP VIEWER SESSION -->
   <div id="viewer-overlay" class="viewer-overlay hidden">
