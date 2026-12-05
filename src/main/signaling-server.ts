@@ -34,6 +34,17 @@ const CLOUD_BROKERS = [
   'wss://broker.hivemq.com:8884/mqtt',
 ];
 
+/**
+ * Lets the host reshape its screens for a viewer before they are listed and captured (macOS: a virtual
+ * screen with the viewer's resolution and refresh rate, see mac-virtual-display.ts).
+ */
+export interface HostDisplayPreparer {
+  /** Resolves to the display id to stream first, or null to stream the screens as they are. */
+  prepare(sessionId: string, viewerDisplay: unknown): Promise<string | null>;
+  /** Displays not to offer the viewer (they mirror the streamed one). */
+  hiddenDisplayIds(): Set<string>;
+}
+
 interface ClientSession {
   sessionId: string;
   transport: 'ws' | 'cloud';
@@ -64,6 +75,7 @@ export class HostSignalingServer {
 
   private sessions = new Map<string, ClientSession>();
   private currentPort = 0;
+  private displayPreparer: HostDisplayPreparer | null = null;
 
   private activeClientSubTopic: string | null = null;
   private pendingProbes = new Map<
@@ -79,6 +91,10 @@ export class HostSignalingServer {
     private onSessionStateChange?: () => void
   ) {
     this.initCloudBroker();
+  }
+
+  public setDisplayPreparer(preparer: HostDisplayPreparer | null): void {
+    this.displayPreparer = preparer;
   }
 
   public isCloudOnline(): boolean {
@@ -461,10 +477,13 @@ export class HostSignalingServer {
   public async getDisplaySources(): Promise<DisplaySourceInfo[]> {
     const displays = screen.getAllDisplays();
     const primaryId = String(screen.getPrimaryDisplay().id);
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width: 0, height: 0 },
-    });
+    const hidden = this.displayPreparer?.hiddenDisplayIds() || new Set<string>();
+    const sources = (
+      await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      })
+    ).filter((src) => !hidden.has(String(src.display_id)));
 
     return sources.map((src, idx) => {
       const matchedDisplay =
@@ -601,8 +620,33 @@ export class HostSignalingServer {
       }
 
       const issuedTrustToken = this.store.issueTrustToken(controllerId, controllerName, platform);
+      // Before the screens are listed: the host may first create one shaped like the viewer's
+      let preferredDisplayId: string | null = null;
+      if (this.displayPreparer) {
+        // Making a screen can take seconds, longer than a viewer waits for an answer: any message
+        // tells it the host is alive (a newer viewer also says what is happening)
+        const slowNotice = setTimeout(
+          () => this.sendToSession(session, { type: 'host-preparing', what: 'virtual-display' }),
+          1000
+        );
+        try {
+          preferredDisplayId = await this.displayPreparer.prepare(session.sessionId, msg.viewerDisplay);
+        } catch (err) {
+          console.warn('[SignalingServer] Display preparation failed:', (err as Error).message);
+        } finally {
+          clearTimeout(slowNotice);
+        }
+        if (!this.sessions.has(session.sessionId)) {
+          // The viewer left while the screen was being made: let the host start its removal timer
+          this.notifySessionsUpdated();
+          return;
+        }
+      }
       const displays = await this.getDisplaySources();
-      const primaryDisplay = displays.find((d) => d.isPrimary) || displays[0];
+      const primaryDisplay =
+        displays.find((d) => preferredDisplayId !== null && d.displayId === preferredDisplayId) ||
+        displays.find((d) => d.isPrimary) ||
+        displays[0];
       const cfg = this.store.get();
 
       session.authenticated = true;

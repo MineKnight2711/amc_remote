@@ -183,6 +183,10 @@
           <svg class="ic"><use href="#i-clipboard" /></svg><span>Đồng bộ clipboard</span>
           <input type="checkbox" id="chk-clipboard-sync" class="switch" />
         </label>
+        <label id="row-sync-display" class="switch-row hidden" title="Khi có người điều khiển máy Mac này: tạo một màn hình ảo đúng độ phân giải và tần số quét (tới 120 Hz) của màn hình máy điều khiển, tự gỡ khi ngắt kết nối. Dành cho Mac không có màn hình thật hoặc màn hình ảo 60 Hz. Áp dụng từ lần kết nối sau.">
+          <svg class="ic"><use href="#i-monitor" /></svg><span>Màn hình ảo theo máy điều khiển</span>
+          <input type="checkbox" id="chk-sync-display" class="switch" />
+        </label>
         <div class="switch-row dock-pref-row" title="Vị trí thanh công cụ khi điều khiển máy khác">
           <svg class="ic"><use href="#i-monitor" /></svg><span>Thanh công cụ</span>
           <div id="set-dock-seg" class="tb-dock-seg">
@@ -253,7 +257,7 @@
         <div class="acc-body"><ul>
           <li><b>🚀 Ultimate</b>: 120 FPS, độ trễ thấp nhất, cho game. Hình tối đa ~1080p (bộ mã hoá chạy bằng CPU không kịp 1440p ở 120 FPS) và khoảng 25 Mbps: hợp khi cả hai máy cắm dây mạng ổn định. Bitrate cao hơn không làm mượt hơn: bộ mã hoá CPU sẽ chậm lại và trễ tăng.</li>
           <li><b>⚡ Ultra</b>: 60 FPS, nét nhất. <b>⚖ Cân bằng</b>: 60 FPS, nhẹ mạng hơn. <b>🍃 Tiết kiệm</b>: 30 FPS cho mạng yếu. Đổi chế độ ngay khi đang điều khiển ở ô chất lượng trên thanh công cụ.</li>
-          <li>Để thật sự đạt 120 FPS: màn hình của <b>máy được điều khiển</b> phải chạy từ 120 Hz trở lên (ảnh chỉ được chụp nhanh bằng tần số quét). Màn hình máy điều khiển 60 Hz vẫn có lợi: mỗi khung hình hiện ra mới hơn, trễ ít hơn.</li>
+          <li>Để thật sự đạt 120 FPS: màn hình của <b>máy được điều khiển</b> phải chạy từ 120 Hz trở lên (ảnh chỉ được chụp nhanh bằng tần số quét). Màn hình máy điều khiển 60 Hz vẫn có lợi: mỗi khung hình hiện ra mới hơn, trễ ít hơn. Mac không có màn hình thật (màn hình ảo 60 Hz): bật <b>Màn hình ảo theo máy điều khiển</b> trên máy Mac (xem mục macOS).</li>
           <li>Khi đang điều khiển, ô độ phân giải <b>Vừa khung xem</b> (mặc định) truyền đúng bằng khung nhìn nên chữ nét nhất.</li>
           <li><b>Toàn màn hình</b>: thanh công cụ tự ẩn; đưa chuột sát mép của nó để hiện lại.</li>
           <li><b>Vị trí thanh công cụ</b>: nút hình cửa sổ ngay cạnh nút toàn màn hình (biểu tượng cho thấy cạnh đang đặt) → chọn trên / trái / phải / dưới. Cũng đổi được trong ⚙ Cài đặt → Thanh công cụ. Trên macOS khi toàn màn hình, đặt trái, phải hoặc dưới để thanh menu của macOS không che mất.</li>
@@ -297,6 +301,7 @@
           <li>Cấp quyền cho <b>SwiftDesk</b> trong System Settings → Privacy &amp; Security: <b>Screen &amp; System Audio Recording</b> và <b>Accessibility</b> (macOS mới: <b>Device Control and Data Access</b>). Sau đó mở lại app.</li>
           <li>Điều khiển cả khi chưa đăng nhập: chạy <code>npm run mac:loginwindow</code> (một lần).</li>
           <li>Gõ mật khẩu ở màn hình khoá: <code>npm run mac:helper</code>, thêm <code>swiftdesk-input-helper</code> vào Device Control and Data Access, rồi <code>npm run mac:helper:restart</code>. Build lại helper thì phải cấp quyền lại.</li>
+          <li><b>Màn hình ảo theo máy điều khiển</b> (⚙ Cài đặt trên máy Mac): khi có người điều khiển, Mac tạo một màn hình ảo đúng độ phân giải và tần số quét của màn hình máy điều khiển (tối đa 120 Hz, 4K), đặt làm màn hình chính; các màn hình khác (vd. màn hình ảo BetterDisplay) phản chiếu nó nên cửa sổ không bị lạc. Ngắt kết nối 15 giây là màn hình ảo tự gỡ, mọi thứ trở lại như cũ. Áp dụng từ lần kết nối sau. Cần Xcode Command Line Tools (<code>xcode-select --install</code>) để <code>npm run start</code> build phần này.</li>
           <li>Đừng <b>Shut Down</b> máy Mac nếu cần vào từ xa: dùng Sleep.</li>
         </ul></div>
       </details>

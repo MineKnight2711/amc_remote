@@ -49,8 +49,19 @@ export interface AppConfig {
   keyboardCapture: boolean; // Windows: capture OS-reserved key combos (Win, Alt+Tab) for the remote
   gameMouseSensitivity: number; // Game mode: multiplier on relative mouse motion (camera speed)
   viewerToolbarDock: 'top' | 'left' | 'right' | 'bottom'; // Where the viewer toolbar sits
+  // macOS host: while someone is connected, stream a virtual screen with the viewer's resolution and
+  // refresh rate (up to 120 Hz) instead of the existing screens
+  syncDisplayToViewer: boolean;
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
+}
+
+/** The screen a viewer window is on, sent when connecting (physical pixels). */
+export interface ViewerDisplayInfo {
+  width: number;
+  height: number;
+  refreshRate: number; // Hz
+  scaleFactor: number;
 }
 
 export interface DisplaySourceInfo {

@@ -51,6 +51,7 @@
     minimizeToTray: boolean;
     defaultQuality: Quality;
     allowClipboardSync: boolean;
+    syncDisplayToViewer?: boolean;
     mapCtrlToCmd: boolean;
     viewerResolution: string;
     viewerCursor: 'dot' | 'arrow' | 'none';
@@ -335,6 +336,8 @@
   const elChkAutostart = document.getElementById('chk-autostart') as HTMLInputElement;
   const elChkMinimizeTray = document.getElementById('chk-minimize-tray') as HTMLInputElement;
   const elChkClipboardSync = document.getElementById('chk-clipboard-sync') as HTMLInputElement;
+  const elRowSyncDisplay = document.getElementById('row-sync-display')!;
+  const elChkSyncDisplay = document.getElementById('chk-sync-display') as HTMLInputElement;
   const elInputDeviceName = document.getElementById('input-device-name') as HTMLInputElement;
   const elInputListenPort = document.getElementById('input-listen-port') as HTMLInputElement;
   const elBtnSaveHostCfg = document.getElementById('btn-save-host-cfg')!;
@@ -461,6 +464,9 @@
     elChkAutostart.checked = currentConfig.autoStart;
     elChkMinimizeTray.checked = currentConfig.minimizeToTray;
     elChkClipboardSync.checked = currentConfig.allowClipboardSync;
+    // A Mac host's virtual screen (src/main/mac-virtual-display.ts): only macOS has the option
+    elRowSyncDisplay.classList.toggle('hidden', currentPlatform !== 'darwin');
+    elChkSyncDisplay.checked = !!currentConfig.syncDisplayToViewer;
     elInputDeviceName.value = currentConfig.deviceName;
     elInputListenPort.value = String(currentConfig.listenPort);
     elRemoteQualitySelect.value = currentConfig.defaultQuality || 'ultra';
@@ -1505,7 +1511,7 @@
       showToast(`Thiết bị ${formattedId} hiện không phản hồi`, 'error');
     }, isRetry ? 4000 : 7500); // retries poll faster so the session resumes soon after the host is back
 
-    swiftdesk.sendClientCloudMessage(formattedId, {
+    const authRequest = {
       type: 'auth-request',
       sessionId: clientSessionId,
       controllerId: currentConfig.deviceId,
@@ -1514,7 +1520,19 @@
       password: passwordToUse,
       trustToken: trustTokenToUse,
       quality: clientQuality,
+    };
+    void getViewerDisplay().then((viewerDisplay) => {
+      swiftdesk.sendClientCloudMessage(formattedId, { ...authRequest, viewerDisplay });
     });
+  }
+
+  /** The screen this window is on (physical px, Hz): a Mac host can stream a screen shaped just like it. */
+  async function getViewerDisplay(): Promise<unknown> {
+    try {
+      return await swiftdesk.getViewerDisplay();
+    } catch {
+      return null;
+    }
   }
 
   function connectViaDirectIp(
@@ -1563,9 +1581,11 @@
       }
     }, 6000);
 
-    ws.onopen = () => {
+    ws.onopen = async () => {
       if (clientConnectTimer) clearTimeout(clientConnectTimer);
       elConnectStatusMsg.textContent = 'Đang xác thực bảo mật...';
+      const viewerDisplay = await getViewerDisplay();
+      if (ws.readyState !== WebSocket.OPEN) return;
       ws.send(
         JSON.stringify({
           type: 'auth-request',
@@ -1575,6 +1595,7 @@
           password: passwordToUse,
           trustToken: trustTokenToUse,
           quality: clientQuality,
+          viewerDisplay,
         })
       );
     };
@@ -1662,6 +1683,18 @@
         img.src = msg.dataUrl;
         relayFramesCount++;
       }
+      return;
+    }
+
+    if (msg.type === 'host-preparing') {
+      // A Mac host is making a virtual screen shaped like this one (a few seconds). It always answers
+      // within ~12 s; should it never, give the Connect button back.
+      elConnectStatusMsg.textContent = 'Máy đích đang tạo màn hình ảo khớp với màn hình của bạn...';
+      clientConnectTimer = window.setTimeout(() => {
+        clientConnectTimer = null;
+        elBtnConnectNow.disabled = false;
+        elConnectStatusMsg.textContent = 'Máy đích chưa hoàn tất kết nối. Hãy thử kết nối lại.';
+      }, 20_000);
       return;
     }
 
@@ -3578,6 +3611,18 @@
   elChkClipboardSync.addEventListener('change', async () => {
     const res = await swiftdesk.updateSettings({ allowClipboardSync: elChkClipboardSync.checked });
     if (res.config) currentConfig = res.config;
+  });
+
+  elChkSyncDisplay.addEventListener('change', async () => {
+    const res = await swiftdesk.updateSettings({ syncDisplayToViewer: elChkSyncDisplay.checked });
+    if (res.config) currentConfig = res.config;
+    showToast(
+      elChkSyncDisplay.checked
+        ? 'Bật: từ lần kết nối sau, máy này dùng màn hình ảo giống màn hình máy điều khiển (tới 120 Hz)'
+        : 'Tắt: máy này truyền các màn hình sẵn có',
+      'info',
+      5000
+    );
   });
 
   elBtnSaveHostCfg.addEventListener('click', async () => {

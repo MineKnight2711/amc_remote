@@ -87,3 +87,41 @@ function ensureElectronBinary() {
 }
 
 ensureElectronBinary();
+
+/**
+ * macOS: build the virtual display helper (native/mac-virtual-display) into dist/native when its
+ * sources changed. Needs swiftc (Xcode Command Line Tools); without it the feature stays off.
+ */
+function buildMacVirtualDisplay() {
+  if (process.platform !== 'darwin') return;
+  const srcDir = path.join(__dirname, '..', 'native', 'mac-virtual-display');
+  const outDir = path.join(__dirname, '..', 'dist', 'native');
+  const out = path.join(outDir, 'swiftdesk-vdisplay');
+  const sources = ['main.swift', 'CGVirtualDisplayPrivate.h'].map((f) => path.join(srcDir, f));
+  if (!sources.every((f) => fs.existsSync(f))) return;
+  const newestSource = Math.max(...sources.map((f) => fs.statSync(f).mtimeMs));
+  if (fs.existsSync(out) && fs.statSync(out).mtimeMs >= newestSource) return;
+
+  try {
+    execSync('command -v swiftc', { stdio: 'ignore' });
+  } catch {
+    console.warn('[SwiftDesk] swiftc not found (xcode-select --install): virtual display sync unavailable.');
+    return;
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  console.log('[SwiftDesk] Building the virtual display helper (swiftdesk-vdisplay)...');
+  try {
+    execSync(
+      `swiftc -O -import-objc-header "${sources[1]}" -o "${out}" "${sources[0]}" -framework CoreGraphics -framework Foundation`,
+      { stdio: 'inherit' }
+    );
+    try {
+      execSync(`codesign --force --sign - "${out}"`, { stdio: 'ignore' });
+    } catch {}
+    console.log('[SwiftDesk] Virtual display helper ready.');
+  } catch (err) {
+    console.warn('[SwiftDesk] Could not build the virtual display helper:', err.message);
+  }
+}
+
+buildMacVirtualDisplay();

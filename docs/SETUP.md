@@ -80,6 +80,17 @@ Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LA
 - Đổi chất lượng ngay trong phiên (ô chọn trên toolbar): máy đích tự quay lại màn hình ở FPS mới và đổi codec mà không ngắt kết nối.
 - Mọi chế độ: máy xem hiện khung hình ngay khi giải mã xong (không giữ thêm trong bộ đệm chống giật — bớt ~75 ms độ trễ); trên Windows, trong lúc stream SwiftDesk xin Windows không đưa tiến trình về chế độ tiết kiệm điện EcoQoS (lõi E, hẹn giờ thô) — thêm ~20% FPS; chuột gửi theo tần số thật của chuột (`pointerrawupdate`) thay vì theo khung hình màn hình.
 
+### Mac không màn hình: màn hình ảo theo máy điều khiển (tới 120 Hz)
+
+macOS chỉ chụp được màn hình nhanh bằng tần số quét của nó. Mac mini/Studio chạy không màn hình dùng màn hình ảo của BetterDisplay bản miễn phí bị khoá 60 Hz, nên mọi luồng hình bị giới hạn 60 FPS.
+
+- Bật trên **máy Mac**: ⚙ Cài đặt → **Màn hình ảo theo máy điều khiển**. Áp dụng từ lần kết nối sau.
+- Khi có người kết nối, SwiftDesk tạo một màn hình ảo bằng đúng số pixel và tần số quét màn hình của máy điều khiển. Tối đa 120 Hz và 3840×2160; ví dụ G2718Q1 2560×1440 @ 210 Hz cho ra 2560×1440 @ 120 Hz. Màn hình này được đặt làm màn hình chính, các màn hình khác (màn hình ảo BetterDisplay) phản chiếu nó nên mọi cửa sổ vẫn hiện.
+- Máy điều khiển Windows ở 125–175% → Mac dùng độ phân giải gốc 1x (giao diện Mac nhỏ hơn "1920×1080 HiDPI" một chút nhưng nét và nhẹ nhất). Máy điều khiển Retina (2x) → Mac dùng HiDPI.
+- Ngắt kết nối 15 giây là màn hình ảo tự gỡ. Thay đổi màn hình chỉ tồn tại khi tiến trình `swiftdesk-vdisplay` còn chạy, nên SwiftDesk thoát hay crash thì macOS tự trả lại như cũ.
+- Cần Xcode Command Line Tools (`xcode-select --install`): `npm run build`/`npm run start` tự build `native/mac-virtual-display` vào `dist/native/swiftdesk-vdisplay`. Log: dòng `[VirtualDisplay] Ready: ... @ 120.00 Hz` trong log SwiftDesk trên Mac; `HostHealth capture=` cho biết FPS chụp thật.
+- Dùng API ẩn `CGVirtualDisplay` của macOS (giống BetterDisplay/DeskPad). Tác giả BetterDisplay lưu ý màn hình ảo trên 60 Hz có thể không ổn định trên một số máy: nếu `capture=` vẫn ~60, tắt tuỳ chọn này.
+
 ### Chơi game (điều khiển camera)
 
 - Bấm nút **tay cầm 🎮** trên toolbar để bật **Chế độ game**: chuột được khoá vào màn hình máy đích và gửi chuyển động tương đối, nên xoay camera trong game được (chế độ thường chỉ rê con trỏ).
@@ -109,4 +120,5 @@ Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LA
 - Input: `src/main/input-controller.ts` (koffi FFI → user32 trên Windows, CoreGraphics trên macOS).
 - Bắt bàn phím Windows: `src/main/keyboard-capture.ts` (SetWindowsHookEx WH_KEYBOARD_LL).
 - Helper macOS: `native/mac-input-helper/main.swift` (root LaunchDaemon) + `src/main/input-helper-client.ts`.
+- Màn hình ảo macOS: `native/mac-virtual-display/main.swift` (tiến trình con của SwiftDesk, chạy theo phiên) + `src/main/mac-virtual-display.ts`.
 - Log: Windows `%APPDATA%\SwiftDesk\logs`, macOS `~/Library/Logs/SwiftDesk` và `/Library/Logs/SwiftDesk` (helper + login-window).

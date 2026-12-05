@@ -72,6 +72,7 @@ export class ConfigStore {
           keyboardCapture: parsed.keyboardCapture !== undefined ? parsed.keyboardCapture : true,
           gameMouseSensitivity: Number(parsed.gameMouseSensitivity) > 0 ? Number(parsed.gameMouseSensitivity) : 1,
           viewerToolbarDock: (['top', 'left', 'right', 'bottom'] as const).find((d) => d === parsed.viewerToolbarDock) || 'top',
+          syncDisplayToViewer: parsed.syncDisplayToViewer === true,
           savedDevices: Array.isArray(parsed.savedDevices) ? parsed.savedDevices : [],
           trustedControllers: Array.isArray(parsed.trustedControllers) ? parsed.trustedControllers : [],
         };
@@ -99,6 +100,7 @@ export class ConfigStore {
       keyboardCapture: true,
       gameMouseSensitivity: 1,
       viewerToolbarDock: 'top',
+      syncDisplayToViewer: false,
       savedDevices: [],
       trustedControllers: [],
     };

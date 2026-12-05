@@ -69,7 +69,7 @@ if (process.platform !== 'darwin') {
 
   const distTarget = path.join(appBundleDir, 'dist');
   fs.mkdirSync(distTarget, { recursive: true });
-  for (const sub of ['main', 'preload', 'renderer', 'shared']) {
+  for (const sub of ['main', 'preload', 'renderer', 'shared', 'native']) {
     const srcSub = path.join(rootDir, 'dist', sub);
     const destSub = path.join(distTarget, sub);
     if (fs.existsSync(srcSub)) {

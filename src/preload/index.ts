@@ -36,6 +36,7 @@ const api = {
   getBootstrap: () => ipcRenderer.invoke('app:get-bootstrap'),
   getNetworks: () => ipcRenderer.invoke('app:get-networks'),
   getDisplays: () => ipcRenderer.invoke('app:get-displays'),
+  getViewerDisplay: () => ipcRenderer.invoke('app:viewer-display'),
   checkMacPermissions: (promptUser: boolean) =>
     ipcRenderer.invoke('app:check-mac-permissions', promptUser),
 

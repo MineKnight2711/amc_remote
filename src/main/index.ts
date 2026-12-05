@@ -27,6 +27,7 @@ import { HostClipboardWatcher, clipboardChangeToken } from './clipboard-watch';
 import { initFileLogger, writeLine } from './logger';
 import { QualityPreset, RemoteInputEvent, SavedDevice } from '../shared/types';
 import { setProcessPowerThrottling } from './win-power';
+import { MacVirtualDisplay, parseViewerDisplay } from './mac-virtual-display';
 
 // Set standalone App Name & Bundle ID for macOS TCC & Windows
 app.setName('SwiftDesk');
@@ -59,6 +60,10 @@ const upnpMapper = new UpnpPortMapper();
 // Windows keyboard pass-through state. Capture suppresses keys only when all three hold, so the user
 // can always release by clicking another window (the mouse is never captured).
 let kbCapture: KeyboardCapture | null = null;
+// macOS host: virtual screen with the viewer's resolution / refresh rate (setting syncDisplayToViewer)
+let virtualDisplay: MacVirtualDisplay | null = null;
+// After the last viewer leaves, the virtual screen stays this long: a reconnect finds it unchanged
+const VIRTUAL_DISPLAY_GRACE_MS = 15_000;
 let captureEnabled = true; // user toggle (viewer config)
 let viewerOverlayOpen = false;
 let windowFocused = false;
@@ -465,6 +470,7 @@ function registerIpcHandlers(): void {
     keyboardCapture?: boolean;
     gameMouseSensitivity?: number;
     viewerToolbarDock?: 'top' | 'left' | 'right' | 'bottom';
+    syncDisplayToViewer?: boolean;
   }) => {
     const current = store.get();
     const portChanged = partial.listenPort !== undefined && partial.listenPort !== current.listenPort;
@@ -486,6 +492,9 @@ function registerIpcHandlers(): void {
 
     trayManager?.refreshMenu();
     refreshHostClipboardWatch(); // the clipboard-sync setting may have changed
+    if (partial.syncDisplayToViewer === false && signalingServer.getActiveSessions().length === 0) {
+      void virtualDisplay?.stopNow();
+    }
     return {
       success: serverResult.success,
       error: serverResult.error,
@@ -556,6 +565,23 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('app:clipboard-token', () => clipboardChangeToken());
+
+  // The screen this viewer window is on, in physical pixels: sent to the host when connecting, so a
+  // host that supports it can match its resolution and refresh rate
+  ipcMain.handle('app:viewer-display', () => {
+    const d =
+      mainWindow && !mainWindow.isDestroyed()
+        ? screen.getDisplayMatching(mainWindow.getBounds())
+        : screen.getPrimaryDisplay();
+    const scale = d.scaleFactor || 1;
+    return {
+      // Windows at 150% reports 2561 for a 2560 screen (1707 DIP); the host rounds down to even
+      width: Math.round(d.size.width * scale),
+      height: Math.round(d.size.height * scale),
+      refreshRate: d.displayFrequency || 60,
+      scaleFactor: scale,
+    };
+  });
 
   ipcMain.handle('app:write-clipboard', (_event, text: string) => {
     clipboard.writeText(text || '');
@@ -652,6 +678,38 @@ function onSessionsChanged(): void {
   lastSessionCount = count;
   refreshHostClipboardWatch();
   setStreamingPriority(count > 0);
+  if (count === 0) virtualDisplay?.scheduleStop(VIRTUAL_DISPLAY_GRACE_MS);
+}
+
+/** macOS host: before a viewer's screens are listed, give it a virtual screen shaped like its own. */
+function setupVirtualDisplaySync(): void {
+  if (process.platform !== 'darwin' || isLoginWindowMode) return;
+  const vd = new MacVirtualDisplay();
+  virtualDisplay = vd;
+  let reportedMissing = false;
+  signalingServer.setDisplayPreparer({
+    prepare: async (sessionId, raw) => {
+      const othersConnected = signalingServer.getActiveSessions().some((s) => s.sessionId !== sessionId);
+      if (!store.get().syncDisplayToViewer) {
+        if (!othersConnected) await vd.stopNow(); // turned off since the last session
+        return null;
+      }
+      if (!vd.isAvailable()) {
+        if (!reportedMissing) console.warn('[VirtualDisplay] Helper not built (needs swiftc): streaming the existing screens');
+        reportedMissing = true;
+        return null;
+      }
+      const viewer = parseViewerDisplay(raw);
+      if (!viewer) {
+        console.log('[VirtualDisplay] The viewer sent no screen info (older SwiftDesk?): streaming the existing screens');
+        return null;
+      }
+      // Another viewer is already watching the virtual screen: share it rather than reshape it under them
+      const id = await vd.ensure(viewer, othersConnected);
+      return id === null ? null : String(id);
+    },
+    hiddenDisplayIds: () => vd.mirroredDisplayIds(),
+  });
 }
 
 app.whenReady().then(async () => {
@@ -693,6 +751,7 @@ app.whenReady().then(async () => {
   }
 
   signalingServer = new HostSignalingServer(store, inputController, () => mainWindow, onSessionsChanged);
+  setupVirtualDisplaySync();
 
   // Captured keys are fed to the viewer renderer, which forwards them exactly like DOM key events
   if (!isLoginWindowMode) {
@@ -770,7 +829,7 @@ app.on('before-quit', (e) => {
   hostClipboard?.setActive(false);
   inputService?.kill();
   inputController?.dispose();
-  const cleanup = Promise.all([signalingServer?.stop(), upnpMapper.releaseAll()]);
+  const cleanup = Promise.all([signalingServer?.stop(), upnpMapper.releaseAll(), virtualDisplay?.stopNow()]);
   Promise.race([cleanup, new Promise((r) => setTimeout(r, 2000))])
     .catch(() => {})
     .finally(() => app.quit());
