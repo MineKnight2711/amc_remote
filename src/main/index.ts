@@ -220,6 +220,36 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
+// The app draws its own title bar (the main screen's top bar, or the viewer toolbar when docked on
+// top). Windows/Linux keep the native caption buttons — and Snap Layouts — as a transparent overlay on
+// it; macOS keeps its traffic lights inset in it. The renderer changes the bar height per layout.
+const TITLEBAR_HEIGHT = 48;
+const TITLEBAR_SYMBOL_COLOR = '#cbd5f5';
+
+function titleBarOptions(): Electron.BrowserWindowConstructorOptions {
+  if (process.platform === 'darwin') {
+    return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: (TITLEBAR_HEIGHT - 16) / 2 } };
+  }
+  return {
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#00000000', symbolColor: TITLEBAR_SYMBOL_COLOR, height: TITLEBAR_HEIGHT },
+  };
+}
+
+function setTitleBarHeight(height: number): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const h = Math.max(28, Math.min(64, Math.round(height)));
+  try {
+    if (process.platform === 'darwin') {
+      mainWindow.setWindowButtonPosition({ x: 18, y: Math.round((h - 16) / 2) });
+    } else {
+      mainWindow.setTitleBarOverlay({ color: '#00000000', symbolColor: TITLEBAR_SYMBOL_COLOR, height: h });
+    }
+  } catch (err) {
+    console.warn('[Main] Could not resize the title bar:', (err as Error).message);
+  }
+}
+
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -227,8 +257,9 @@ function createMainWindow(): void {
     minWidth: 940,
     minHeight: 620,
     title: 'SwiftDesk Remote Desktop',
-    backgroundColor: '#090d16',
+    backgroundColor: '#070a14',
     autoHideMenuBar: true,
+    ...titleBarOptions(),
     show: !isAutoStarted && !isLoginWindowMode,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'index.js'),
@@ -238,6 +269,8 @@ function createMainWindow(): void {
     },
   });
 
+  // No menu bar on Windows/Linux: with our own title bar, Alt would otherwise pop it into the layout
+  if (process.platform !== 'darwin') mainWindow.removeMenu();
   mainWindow.webContents.setBackgroundThrottling(false);
   // Gather ICE only on the default-route interfaces (LAN IPv4 + public IPv6). With "default",
   // Chromium's 5-network IPv6 cap gets filled by VPN/ULA/Teredo addresses (Radmin, Tailscale...)
@@ -334,6 +367,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('viewer:capture-available', () => !!kbCapture?.isAvailable());
 
+  ipcMain.on('window:titlebar-height', (_event, height: number) => setTitleBarHeight(Number(height) || TITLEBAR_HEIGHT));
+
   ipcMain.handle('app:get-input-diagnostics', async () => {
     const local = inputController.getDiagnostics();
     if (!inputController.hasRemoteInjector()) return local;
@@ -424,6 +459,7 @@ function registerIpcHandlers(): void {
     viewerCursor?: 'dot' | 'arrow' | 'none';
     keyboardCapture?: boolean;
     gameMouseSensitivity?: number;
+    viewerToolbarDock?: 'top' | 'left' | 'right' | 'bottom';
   }) => {
     const current = store.get();
     const portChanged = partial.listenPort !== undefined && partial.listenPort !== current.listenPort;

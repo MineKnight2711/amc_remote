@@ -46,6 +46,7 @@
     viewerCursor: 'dot' | 'arrow' | 'none';
     keyboardCapture: boolean;
     gameMouseSensitivity: number;
+    viewerToolbarDock: 'top' | 'left' | 'right' | 'bottom';
     savedDevices: SavedDevice[];
     trustedControllers: TrustedController[];
   }
@@ -1047,6 +1048,16 @@
         statsTimer: null,
         maxResolution: data.maxResolution || null,
       };
+      const pending = pendingHostSettings.get(sessionId);
+      if (pending) {
+        pendingHostSettings.delete(sessionId);
+        if (pending.maxResolution !== undefined) peerSession.maxResolution = pending.maxResolution;
+        if (pending.quality) peerSession.quality = pending.quality;
+        if (pending.gameMode !== undefined) peerSession.gameMode = pending.gameMode;
+        if (pending.quality || pending.gameMode !== undefined) {
+          applyContentHint(videoTrack, peerSession.quality, peerSession.gameMode);
+        }
+      }
       hostPeers.set(sessionId, peerSession);
       await tuneSenderEncoding(peerSession);
 
@@ -1134,9 +1145,22 @@
     }
   }
 
+  // Viewer settings that arrive while the host session is still starting (screen capture takes a moment
+  // before the peer exists) are kept and applied when it's created; dropping them streamed the full
+  // native resolution although the viewer had asked for less.
+  const pendingHostSettings = new Map<string, { maxResolution?: MaxResolution | null; quality?: 'ultra' | 'balanced' | 'low'; gameMode?: boolean }>();
+
   async function handleHostSignalFromClient(msg: any): Promise<void> {
     const peer = hostPeers.get(msg.sessionId);
-    if (!peer) return;
+    if (!peer) {
+      const pending = pendingHostSettings.get(msg.sessionId) || {};
+      if (msg.type === 'change-resolution') pending.maxResolution = msg.maxResolution || null;
+      else if (msg.type === 'change-quality' && msg.quality) pending.quality = msg.quality;
+      else if (msg.type === 'game-mode') pending.gameMode = !!msg.on;
+      else return;
+      pendingHostSettings.set(msg.sessionId, pending);
+      return;
+    }
 
     if (msg.type === 'webrtc-answer') {
       if (!isValidSdp(msg.sdp)) {
@@ -1759,6 +1783,7 @@
     elViewerHostIp.textContent = activeRemoteTargetLabel;
     // The name is truncated on narrow windows: keep the full name + ID one hover away
     elViewerHostName.parentElement!.title = `${hostInfo.deviceName || ''} — ${activeRemoteTargetLabel}`;
+    document.getElementById('viewer-titlebar-host')!.textContent = hostInfo.deviceName || '';
     activeRemotePlatform = String(hostInfo.platform || '');
     renderCtrlCmdToggle();
     renderCaptureToggle();
@@ -3162,7 +3187,7 @@
 
   window.addEventListener('mousemove', (e) => {
     if (!isViewerFullscreen() || document.pointerLockElement) return; // locked: clientY is frozen
-    if (e.clientY <= TOOLBAR_REVEAL_EDGE_PX) {
+    if (atToolbarRevealEdge(e)) {
       if (!toolbarRevealTimer) {
         toolbarRevealTimer = window.setTimeout(() => {
           toolbarRevealTimer = null;
@@ -3193,11 +3218,57 @@
       scheduleToolbarHide(2500);
       if (!fullscreenHintShown) {
         fullscreenHintShown = true;
-        showToast('Toàn màn hình: đưa chuột sát mép trên để hiện thanh công cụ', 'info');
+        const edge = { top: 'trên', bottom: 'dưới', left: 'trái', right: 'phải' }[toolbarDock()];
+        showToast(`Toàn màn hình: đưa chuột sát mép ${edge} để hiện thanh công cụ`, 'info');
       }
     } else {
       elViewerOverlay.classList.remove('toolbar-revealed');
     }
+    syncTitleBarHeight();
+    elViewerStage.focus();
+  });
+
+  // --- Toolbar dock (top / left / right / bottom) ---
+  // macOS shows its menu bar when the mouse reaches the top of a fullscreen window, right over a top
+  // toolbar: docking it on another edge avoids that. Docked on top (windowed) the toolbar is also the
+  // window's title bar; otherwise a slim title strip holds the window controls.
+  type ToolbarDock = 'top' | 'left' | 'right' | 'bottom';
+  const elDockSeg = document.getElementById('viewer-dock-seg')!;
+
+  function toolbarDock(): ToolbarDock {
+    return currentConfig?.viewerToolbarDock || 'top';
+  }
+
+  function atToolbarRevealEdge(e: MouseEvent): boolean {
+    const dock = toolbarDock();
+    if (dock === 'bottom') return e.clientY >= window.innerHeight - 1 - TOOLBAR_REVEAL_EDGE_PX;
+    if (dock === 'left') return e.clientX <= TOOLBAR_REVEAL_EDGE_PX;
+    if (dock === 'right') return e.clientX >= window.innerWidth - 1 - TOOLBAR_REVEAL_EDGE_PX;
+    return e.clientY <= TOOLBAR_REVEAL_EDGE_PX;
+  }
+
+  /** Native caption buttons / traffic lights follow the height of whatever is the title bar now. */
+  function syncTitleBarHeight(): void {
+    const viewing = !elViewerOverlay.classList.contains('hidden');
+    const height = viewing && toolbarDock() !== 'top' ? 34 : 48;
+    swiftdesk.setTitleBarHeight(height);
+  }
+
+  function applyToolbarDock(): void {
+    const dock = toolbarDock();
+    for (const d of ['top', 'left', 'right', 'bottom']) elViewerOverlay.classList.toggle(`dock-${d}`, d === dock);
+    elDockSeg.querySelectorAll<HTMLButtonElement>('button[data-dock]').forEach((b) => b.classList.toggle('on', b.dataset.dock === dock));
+    syncTitleBarHeight();
+  }
+
+  elDockSeg.addEventListener('click', async (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>('button[data-dock]');
+    if (!b || !b.dataset.dock) return;
+    e.stopPropagation();
+    const res = await swiftdesk.updateSettings({ viewerToolbarDock: b.dataset.dock as ToolbarDock });
+    if (res.config) currentConfig = res.config;
+    closeToolbarPopups(); // the menu belongs to the old edge
+    applyToolbarDock();
     elViewerStage.focus();
   });
 
@@ -3456,8 +3527,14 @@
   window.addEventListener('focus', updateCalm);
   window.addEventListener('blur', updateCalm);
   document.addEventListener('visibilitychange', updateCalm);
+  let wasViewing = false;
   new MutationObserver(() => {
-    document.body.classList.toggle('viewing', !elViewerOverlay.classList.contains('hidden'));
+    const viewing = !elViewerOverlay.classList.contains('hidden');
+    document.body.classList.toggle('viewing', viewing);
+    if (viewing !== wasViewing) {
+      wasViewing = viewing;
+      syncTitleBarHeight();
+    }
   }).observe(elViewerOverlay, { attributes: true, attributeFilter: ['class'] });
   updateCalm();
 
@@ -3471,6 +3548,7 @@
   });
 
   swiftdesk.onPeerDisconnected((data: { sessionId: string }) => {
+    pendingHostSettings.delete(data.sessionId);
     cleanupHostSession(data.sessionId);
   });
 
@@ -3500,6 +3578,8 @@
     const boot = await swiftdesk.getBootstrap();
     currentConfig = boot.config;
     currentPlatform = boot.platform;
+    document.body.classList.add(`os-${boot.platform}`); // title-bar padding for the native window controls
+    applyToolbarDock();
     localNetworks = boot.networks || [];
     captureAvailable = await swiftdesk.isCaptureAvailable().catch(() => false);
 

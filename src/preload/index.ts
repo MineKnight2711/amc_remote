@@ -93,6 +93,8 @@ const api = {
 
   // Windows keyboard pass-through (capture)
   isCaptureAvailable: () => ipcRenderer.invoke('viewer:capture-available'),
+  // Height of the app-drawn title bar (native caption buttons / traffic lights follow it)
+  setTitleBarHeight: (height: number) => ipcRenderer.send('window:titlebar-height', height),
   setCaptureState: (state: { enabled?: boolean; overlayOpen?: boolean }) =>
     ipcRenderer.send('viewer:capture-state', state),
   onCapturedKey: (callback: (key: { code: string; keyCode: number; isDown: boolean }) => void) => {

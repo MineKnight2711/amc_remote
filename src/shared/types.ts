@@ -47,6 +47,7 @@ export interface AppConfig {
   viewerCursor: 'dot' | 'arrow' | 'none'; // How the local cursor is drawn over the remote video
   keyboardCapture: boolean; // Windows: capture OS-reserved key combos (Win, Alt+Tab) for the remote
   gameMouseSensitivity: number; // Game mode: multiplier on relative mouse motion (camera speed)
+  viewerToolbarDock: 'top' | 'left' | 'right' | 'bottom'; // Where the viewer toolbar sits
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
 }
