@@ -187,6 +187,10 @@
           <svg class="ic"><use href="#i-monitor" /></svg><span>Màn hình ảo theo máy điều khiển</span>
           <input type="checkbox" id="chk-sync-display" class="switch" />
         </label>
+        <label class="switch-row" title="Khi điều khiển máy khác qua mạng chập chờn (mất gói, đứng hình): giữ mỗi khung hình thêm khoảng 20–60 ms (tuỳ ping) để hình chạy đều, hết giật cục. Tự tắt khi mạng ổn định lại. Tắt nếu cần độ trễ thấp nhất tuyệt đối.">
+          <svg class="ic"><use href="#i-wifi" /></svg><span>Tự làm mượt khi mạng chập chờn</span>
+          <input type="checkbox" id="chk-smoothing" class="switch" />
+        </label>
         <div class="switch-row dock-pref-row" title="Vị trí thanh công cụ khi điều khiển máy khác">
           <svg class="ic"><use href="#i-monitor" /></svg><span>Thanh công cụ</span>
           <div id="set-dock-seg" class="tb-dock-seg">
@@ -261,6 +265,7 @@
           <li>Khi đang điều khiển, ô độ phân giải <b>Vừa khung xem</b> (mặc định) truyền đúng bằng khung nhìn nên chữ nét nhất.</li>
           <li><b>Toàn màn hình</b>: thanh công cụ tự ẩn; đưa chuột sát mép của nó để hiện lại.</li>
           <li><b>Vị trí thanh công cụ</b>: nút hình cửa sổ ngay cạnh nút toàn màn hình (biểu tượng cho thấy cạnh đang đặt) → chọn trên / trái / phải / dưới. Cũng đổi được trong ⚙ Cài đặt → Thanh công cụ. Trên macOS khi toàn màn hình, đặt trái, phải hoặc dưới để thanh menu của macOS không che mất.</li>
+          <li><b>Toàn màn hình không làm nét hơn</b> khi mạng thiếu băng thông: máy được điều khiển tự hạ độ phân giải (vd. 1280×720, dấu ⚠ cạnh FPS), toàn màn hình chỉ phóng to hình đó lên.</li>
           <li>Bấm vào ô <b>FPS / ping</b> trên thanh công cụ để sao chép thông tin chẩn đoán khi cần báo lỗi.</li>
         </ul></div>
       </details>
@@ -323,6 +328,7 @@
           <li><b>"Thiết bị không phản hồi"</b>: máy kia chưa mở SwiftDesk, đang tắt/ngủ sâu, hoặc mất mạng.</li>
           <li><b>Chuột/phím đơ ở một cửa sổ</b>: cửa sổ đó chạy quyền Admin, xem <b>Windows: Chế độ Admin</b>.</li>
           <li><b>FPS thấp khi chơi game</b>: giới hạn FPS của game, chọn độ phân giải thấp hơn.</li>
+          <li><b>Giật cục, hình vỡ khối khi điều khiển qua Internet</b> (ô đường truyền ghi <b>P2P IPv4 / IPv6</b>, không phải <b>P2P LAN</b>): mạng giữa hai máy mất gói hoặc không đủ băng thông. Cắm dây mạng cho cả hai máy (Wi-Fi hay mất gói nhất); chọn <b>⚡ Ultra</b> thay cho 🚀 Ultimate (cùng băng thông, VP9 cho hình đỡ vỡ khối hơn VP8) hoặc ⚖ Cân bằng nếu mạng yếu. <b>Tự làm mượt khi mạng chập chờn</b> (⚙ Cài đặt, bật sẵn) thêm khoảng 20–60 ms để hình chạy đều; dấu chấm xanh cạnh FPS nghĩa là đang làm mượt.</li>
           <li>Log: Windows <code>%APPDATA%\SwiftDesk\logs</code> · macOS <code>~/Library/Logs/SwiftDesk</code>.</li>
         </ul></div>
       </details>

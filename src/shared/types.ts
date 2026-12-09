@@ -52,6 +52,9 @@ export interface AppConfig {
   // macOS host: while someone is connected, stream a virtual screen with the viewer's resolution and
   // refresh rate (up to 120 Hz) instead of the existing screens
   syncDisplayToViewer: boolean;
+  // Viewer: when the stream loses packets / freezes, hold frames a few tens of ms so resends and
+  // bursts are absorbed (smooth) instead of showing each frame the instant it's decoded (lowest delay)
+  adaptiveSmoothing: boolean;
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
 }

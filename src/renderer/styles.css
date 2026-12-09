@@ -1428,6 +1428,18 @@ body.drawer-open .drawer-scrim {
   color: #fbbf24;
 }
 
+/* The viewer is holding frames a few tens of ms to smooth out a lossy network (updateViewerSmoothing) */
+.viewer-stats.smoothing .stat-fps::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: #5eead4;
+}
+
 .stat-sep {
   color: rgba(255, 255, 255, 0.25);
 }

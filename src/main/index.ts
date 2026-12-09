@@ -45,7 +45,9 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Show each remote frame as soon as it's decoded (what cloud gaming does) instead of holding it in a
 // smoothing jitter buffer. Measured on 1080p: frame-ready latency ~100 ms -> ~17 ms. The cost is that
-// network jitter shows as uneven frame pacing rather than as added delay.
+// network jitter shows as uneven frame pacing rather than as added delay. Over a lossy internet path the
+// viewer adds a small fixed delay per connection when it sees trouble (updateViewerSmoothing in app.ts,
+// which relies on this trial pinning the max at 0).
 app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/');
 
 let mainWindow: BrowserWindow | null = null;
@@ -471,6 +473,7 @@ function registerIpcHandlers(): void {
     gameMouseSensitivity?: number;
     viewerToolbarDock?: 'top' | 'left' | 'right' | 'bottom';
     syncDisplayToViewer?: boolean;
+    adaptiveSmoothing?: boolean;
   }) => {
     const current = store.get();
     const portChanged = partial.listenPort !== undefined && partial.listenPort !== current.listenPort;

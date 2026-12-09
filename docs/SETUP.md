@@ -78,7 +78,7 @@ Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LA
 - **⚡ Ultra**: 60 FPS, VP9, độ phân giải gốc, 25 Mbps — chữ nét nhất (làm việc, đọc code).
 - **⚖ Cân bằng**: 60 FPS, 10 Mbps. **🍃 Tiết kiệm**: 30 FPS, ≤1080p, 3,5 Mbps.
 - Đổi chất lượng ngay trong phiên (ô chọn trên toolbar): máy đích tự quay lại màn hình ở FPS mới và đổi codec mà không ngắt kết nối.
-- Mọi chế độ: máy xem hiện khung hình ngay khi giải mã xong (không giữ thêm trong bộ đệm chống giật — bớt ~75 ms độ trễ); trên Windows, trong lúc stream SwiftDesk xin Windows không đưa tiến trình về chế độ tiết kiệm điện EcoQoS (lõi E, hẹn giờ thô) — thêm ~20% FPS; chuột gửi theo tần số thật của chuột (`pointerrawupdate`) thay vì theo khung hình màn hình.
+- Mọi chế độ: máy xem hiện khung hình ngay khi giải mã xong (không giữ thêm trong bộ đệm chống giật — bớt ~75 ms độ trễ). Qua Internet mà mạng mất gói / đứng hình lặp lại (≥2 lần trong 10 giây), máy xem tự giữ mỗi khung hình thêm cố định ~RTT + 6 ms (20–60 ms) để gói gửi lại kịp tới và hình chạy đều, hết 30 giây mạng sạch thì quay về 0; tắt ở ⚙ **Tự làm mượt khi mạng chập chờn**. Dấu chấm xanh cạnh FPS = đang làm mượt. Thông tin chẩn đoán (bấm ô FPS) có thêm `loss=` (% mất gói giây vừa qua), `freezes=`, `jb=`, `smooth=`, và từ máy đích `bwe=` (băng thông ước lượng), `qp=` (độ nén: VP8 kéo dài trên ~95 là hình vỡ khối, WebRTC sẽ hạ độ phân giải, báo `limit=bandwidth`); trên Windows, trong lúc stream SwiftDesk xin Windows không đưa tiến trình về chế độ tiết kiệm điện EcoQoS (lõi E, hẹn giờ thô) — thêm ~20% FPS; chuột gửi theo tần số thật của chuột (`pointerrawupdate`) thay vì theo khung hình màn hình.
 
 ### Mac không màn hình: màn hình ảo theo máy điều khiển (tới 120 Hz)
 

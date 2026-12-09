@@ -73,6 +73,7 @@ export class ConfigStore {
           gameMouseSensitivity: Number(parsed.gameMouseSensitivity) > 0 ? Number(parsed.gameMouseSensitivity) : 1,
           viewerToolbarDock: (['top', 'left', 'right', 'bottom'] as const).find((d) => d === parsed.viewerToolbarDock) || 'top',
           syncDisplayToViewer: parsed.syncDisplayToViewer === true,
+          adaptiveSmoothing: parsed.adaptiveSmoothing !== false,
           savedDevices: Array.isArray(parsed.savedDevices) ? parsed.savedDevices : [],
           trustedControllers: Array.isArray(parsed.trustedControllers) ? parsed.trustedControllers : [],
         };
@@ -101,6 +102,7 @@ export class ConfigStore {
       gameMouseSensitivity: 1,
       viewerToolbarDock: 'top',
       syncDisplayToViewer: false,
+      adaptiveSmoothing: true,
       savedDevices: [],
       trustedControllers: [],
     };

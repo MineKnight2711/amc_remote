@@ -52,6 +52,7 @@
     defaultQuality: Quality;
     allowClipboardSync: boolean;
     syncDisplayToViewer?: boolean;
+    adaptiveSmoothing?: boolean;
     mapCtrlToCmd: boolean;
     viewerResolution: string;
     viewerCursor: 'dot' | 'arrow' | 'none';
@@ -137,9 +138,20 @@
     limit: string;
     encoder: string;
     codec: string;
+    bweKbps?: number; // the host's bandwidth estimate toward this viewer
+    qp?: number; // average encoder QP over the last stats tick (VP8 0-127: higher = blockier)
+    coalesced?: number;
     input?: Record<string, unknown> | null;
   } | null = null;
   let lastDiagnostics = '';
+  // Viewer smoothing (updateViewerSmoothing): the video receiver, its current extra delay, and when the
+  // stream last lost packets or froze
+  let clientVideoReceiver: RTCRtpReceiver | null = null;
+  let smoothingMs = 0;
+  let smoothingTroubleAt: number[] = [];
+  let smoothingLastTroubleAt = 0;
+  // Previous cumulative inbound-rtp counters, for per-tick deltas
+  let rxPrev = { lost: 0, packets: 0, freezes: 0, jbDelay: 0, jbEmitted: 0 };
   // Viewer health timeline: tells a frozen video apart from a stuck host or a dead input path
   let viewerSessionStartedAt = 0;
   let lastPongAt = 0;
@@ -278,6 +290,69 @@
     return [...kinds].sort().join(' ') || 'none';
   }
 
+  // Smoothing turns on after this many 1 s stats ticks with packet loss or a freeze within the window,
+  // and off again after a clean stretch. The target counts from a frame's expected arrival and already
+  // includes decode time + WebRTC's 10 ms render allowance: measured in Electron 33 (loopback, 60 FPS),
+  // the frame reaches the screen target - ~19 ms later than with zero delay (30 -> +12, 45 -> +26,
+  // 80 -> +62 ms). RTT + 25 leaves about one resend of slack.
+  const SMOOTH_TROUBLE_TICKS = 2;
+  const SMOOTH_TROUBLE_WINDOW_MS = 10_000;
+  const SMOOTH_CLEAN_OFF_MS = 30_000;
+  const SMOOTH_RTT_MARGIN_MS = 25;
+  const SMOOTH_MIN_MS = 35;
+  const SMOOTH_MAX_MS = 80;
+  const SMOOTH_ALREADY_SPENT_MS = 19; // part of the target a zero-delay frame already spends (measured above)
+
+  /**
+   * The viewer shows each frame the moment it is decoded (field trial WebRTC-ForcePlayoutDelay 0/0 in
+   * main): lowest delay, right for a LAN. Over the internet a lost packet holds its frame until the resend
+   * arrives (~1 RTT) and the frames behind it then land together, so with zero delay every loss shows as
+   * a hitch followed by a skip. While the stream keeps losing packets or freezing, this holds every frame
+   * a fixed ~RTT + 25 ms past its expected arrival (≈ RTT + 6 ms more than now), so resends and bursts land
+   * in time and motion stays even; after 30 s without trouble it goes back to zero delay.
+   *
+   * Mechanism (checked in the WebRTC M130 source Electron 33 ships): jitterBufferTarget sets the base
+   * minimum playout delay; with the trial pinning the max at 0, VCMTiming renders at
+   * expected-arrival + max(min, min(current, max)) = exactly that minimum: a fixed delay, never the
+   * adaptive jitter estimate (which is what added ~75 ms before the trial). WebRTC logs min > max as
+   * "undefined behaviour", so re-check this after an Electron major upgrade.
+   */
+  function updateViewerSmoothing(troubled: boolean, rttMs: number): void {
+    const now = Date.now();
+    if (troubled) {
+      smoothingTroubleAt.push(now);
+      smoothingLastTroubleAt = now;
+    }
+    smoothingTroubleAt = smoothingTroubleAt.filter((t) => now - t <= SMOOTH_TROUBLE_WINDOW_MS);
+
+    let want = smoothingMs;
+    if (currentConfig?.adaptiveSmoothing === false) {
+      want = 0;
+    } else if (smoothingTroubleAt.length >= SMOOTH_TROUBLE_TICKS) {
+      const target = Math.round(Math.min(SMOOTH_MAX_MS, Math.max(SMOOTH_MIN_MS, rttMs + SMOOTH_RTT_MARGIN_MS)));
+      // Follow a changed RTT, but don't retarget on every small wobble
+      if (smoothingMs === 0 || Math.abs(target - smoothingMs) >= 10) want = target;
+    } else if (smoothingMs > 0 && now - smoothingLastTroubleAt > SMOOTH_CLEAN_OFF_MS) {
+      want = 0;
+    }
+    if (want !== smoothingMs) setViewerPlayoutDelay(want);
+  }
+
+  function setViewerPlayoutDelay(ms: number): void {
+    const receiver = clientVideoReceiver as any;
+    if (!receiver) return;
+    try {
+      if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = ms;
+      if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = ms / 1000;
+    } catch (err) {
+      console.warn('[ClientViewer] Could not set the playout delay:', err);
+      return;
+    }
+    console.log(`[ClientViewer] Smoothing ${ms ? `on: target ${ms} ms` : 'off'} (was ${smoothingMs ? `${smoothingMs} ms` : 'off'})`);
+    smoothingMs = ms;
+    elViewerStats.classList.toggle('smoothing', ms > 0);
+  }
+
   /**
    * Boosts WebRTC SDP video bitrate so Chromium immediately encodes at full sharpness
    * (12–25 Mbps start/max bitrate instead of WebRTC's default 300 kbps ramp-up).
@@ -338,6 +413,7 @@
   const elChkClipboardSync = document.getElementById('chk-clipboard-sync') as HTMLInputElement;
   const elRowSyncDisplay = document.getElementById('row-sync-display')!;
   const elChkSyncDisplay = document.getElementById('chk-sync-display') as HTMLInputElement;
+  const elChkSmoothing = document.getElementById('chk-smoothing') as HTMLInputElement;
   const elInputDeviceName = document.getElementById('input-device-name') as HTMLInputElement;
   const elInputListenPort = document.getElementById('input-listen-port') as HTMLInputElement;
   const elBtnSaveHostCfg = document.getElementById('btn-save-host-cfg')!;
@@ -467,6 +543,7 @@
     // A Mac host's virtual screen (src/main/mac-virtual-display.ts): only macOS has the option
     elRowSyncDisplay.classList.toggle('hidden', currentPlatform !== 'darwin');
     elChkSyncDisplay.checked = !!currentConfig.syncDisplayToViewer;
+    elChkSmoothing.checked = currentConfig.adaptiveSmoothing !== false;
     elInputDeviceName.value = currentConfig.deviceName;
     elInputListenPort.value = String(currentConfig.listenPort);
     elRemoteQualitySelect.value = currentConfig.defaultQuality || 'ultra';
@@ -1164,6 +1241,10 @@
 
       // Share encoder health with the viewer so it can tell CPU/bandwidth limits from network issues
       const hostSessionStartedAt = Date.now();
+      let prevQpSum = 0;
+      let prevFramesEncoded = 0;
+      let prevLimit = 'none';
+      let lastLimitedLogAt = 0;
       peerSession.statsTimer = window.setInterval(async () => {
         void reconcileSenderScale(peerSession);
         const input = await swiftdesk.getInputDiagnostics().catch(() => null);
@@ -1195,10 +1276,29 @@
             if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
             const codec = r.codecId ? (stats as any).get(r.codecId) : null;
             const src = peerSession.stream?.getVideoTracks()[0]?.getSettings();
-            if (Date.now() - hostSessionStartedAt < HEALTH_LOG_WINDOW_MS) {
+            // Average QP of the frames encoded this tick: how hard the bitrate squeezes the picture
+            // (VP8 0-127; WebRTC drops the resolution when it stays high, reported as limit=bandwidth)
+            const framesEncoded = r.framesEncoded || 0;
+            const qp =
+              framesEncoded > prevFramesEncoded && r.qpSum !== undefined
+                ? Math.round((r.qpSum - prevQpSum) / (framesEncoded - prevFramesEncoded))
+                : undefined;
+            prevQpSum = r.qpSum || 0;
+            prevFramesEncoded = framesEncoded;
+            // Logged right after connecting, whenever the encoder's limit changes, and every 10 s while it
+            // stays limited (bandwidth = the picture is being shrunk / blurred to fit the network)
+            const limit = r.qualityLimitationReason || 'none';
+            const now = Date.now();
+            const logIt =
+              now - hostSessionStartedAt < HEALTH_LOG_WINDOW_MS ||
+              limit !== prevLimit ||
+              (limit !== 'none' && now - lastLimitedLogAt >= 10_000);
+            prevLimit = limit;
+            if (logIt) {
+              if (limit !== 'none') lastLimitedLogAt = now;
               console.log(
                 `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} capture=${captureFps} ${r.frameWidth}x${r.frameHeight} ` +
-                  `limit=${r.qualityLimitationReason} bwe=${bweKbps}kbps game=${peerSession.gameMode ? 1 : 0} ` +
+                  `limit=${limit} bwe=${bweKbps}kbps qp=${qp ?? '?'} game=${peerSession.gameMode ? 1 : 0} ` +
                   `encode=${r.framesEncoded ? ((r.totalEncodeTime / r.framesEncoded) * 1000).toFixed(1) : '?'}ms coalesced=${coalesced} ` +
                   formatInputDiagnostics(input)
               );
@@ -1211,10 +1311,11 @@
                 height: r.frameHeight || 0,
                 srcWidth: src?.width || 0,
                 srcHeight: src?.height || 0,
-                limit: r.qualityLimitationReason || 'none',
+                limit,
                 encoder: r.encoderImplementation || '',
                 codec: codec?.mimeType || '',
                 bweKbps,
+                qp,
                 coalesced,
                 input,
               })
@@ -1854,6 +1955,13 @@
     clientPendingIce = [];
     lastHostStats = null;
     lastHostDiag = null;
+    // A new connection starts at zero delay with fresh counters
+    clientVideoReceiver = null;
+    smoothingMs = 0;
+    smoothingTroubleAt = [];
+    smoothingLastTroubleAt = 0;
+    rxPrev ={ lost: 0, packets: 0, freezes: 0, jbDelay: 0, jbEmitted: 0 };
+    elViewerStats.classList.remove('smoothing');
     elRemoteVideo.classList.remove('hidden');
     elRemoteCanvas.classList.add('hidden');
 
@@ -1893,6 +2001,7 @@
       if (receiver) {
         if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
         if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
+        if (ev.track.kind === 'video') clientVideoReceiver = ev.receiver;
       }
 
       if (ev.streams && ev.streams[0]) {
@@ -2077,25 +2186,49 @@
       const inputsSent = inputsSentSinceSample;
       const pongAgeMs = Date.now() - lastPongAt;
       const hostStatsAgeMs = Date.now() - lastHostStatsAt;
+
+      // Network trouble over the last tick: packets lost on first delivery (a resend may still save them,
+      // late) and freezes (Chromium: a frame gap > 3x the average, or > average + 150 ms)
+      const lost = inbound.packetsLost || 0;
+      const packets = inbound.packetsReceived || 0;
+      const freezes = inbound.freezeCount || 0;
+      const jbDelay = inbound.jitterBufferDelay || 0;
+      const jbEmitted = inbound.jitterBufferEmittedCount || 0;
+      const dLost = Math.max(0, lost - rxPrev.lost);
+      const dPackets = Math.max(0, packets - rxPrev.packets);
+      const dFreezes = Math.max(0, freezes - rxPrev.freezes);
+      const lossPct = dLost + dPackets > 0 ? (dLost * 100) / (dLost + dPackets) : 0;
+      // Time a frame waited in the jitter buffer (receive -> decode), averaged over the tick
+      const jbMs =
+        jbEmitted > rxPrev.jbEmitted ? Math.round(((jbDelay - rxPrev.jbDelay) * 1000) / (jbEmitted - rxPrev.jbEmitted)) : 0;
+      rxPrev = { lost, packets, freezes, jbDelay, jbEmitted };
+      const rttMs = Math.round((pair?.currentRoundTripTime || 0) * 1000) || currentPingMs;
+      const smoothingBefore = smoothingMs;
+      updateViewerSmoothing(dLost > 0 || dFreezes > 0, rttMs);
+
       // Logged right after connecting, then only when something looks wrong: controlling but no new
-      // frames, or a host that stopped answering (a pong comes from its renderer, stats also need its main)
+      // frames, a host that stopped answering (a pong comes from its renderer, stats also need its main),
+      // or the stream froze / smoothing switched
       if (
         Date.now() - viewerSessionStartedAt < HEALTH_LOG_WINDOW_MS ||
         (inputsSent > 0 && fps === 0) ||
         pongAgeMs > 5000 ||
-        hostStatsAgeMs > 5000
+        hostStatsAgeMs > 5000 ||
+        dFreezes > 0 ||
+        smoothingMs !== smoothingBefore
       ) {
         console.log(
           `[ViewerHealth] decoded=${fps} recv=${framesReceived - lastFramesReceived} ` +
             `kbps=${Math.round(((bytesReceived - lastBytesReceived) * 8) / 1000 / elapsedSec)} ` +
-            `dropped=${inbound.framesDropped || 0} freezes=${inbound.freezeCount || 0} ` +
-            `pli=${inbound.pliCount || 0} nack=${inbound.nackCount || 0} lost=${inbound.packetsLost || 0} ` +
+            `dropped=${inbound.framesDropped || 0} freezes=${freezes} ` +
+            `pli=${inbound.pliCount || 0} nack=${inbound.nackCount || 0} lost=${lost} loss=${lossPct.toFixed(1)}% ` +
+            `jb=${jbMs}ms smooth=${smoothingMs || 'off'} rtt=${rttMs}ms ` +
             `ping=${currentPingMs}ms pongAge=${pongAgeMs}ms hostStatsAge=${hostStatsAgeMs}ms ` +
             `inputsSent=${inputsSent} fastBuffered=${clientFastChannel?.bufferedAmount ?? '?'} ` +
             `focus=${document.hasFocus() ? 1 : 0} ice=${clientPc?.iceConnectionState} | ` +
             (h
-              ? `host: fps=${Math.round(h.fps)} limit=${h.limit} bwe=${(h as any).bweKbps ?? '?'}kbps ` +
-                `coalesced=${(h as any).coalesced ?? '?'} ${formatInputDiagnostics(h.input)}`
+              ? `host: fps=${Math.round(h.fps)} ${h.width}x${h.height} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps ` +
+                `qp=${h.qp ?? '?'} coalesced=${h.coalesced ?? '?'} ${formatInputDiagnostics(h.input)}`
               : 'host: ?')
         );
       }
@@ -2108,13 +2241,20 @@
         `path=${pathLabel} fps=${fps} ping=${currentPingMs}ms ` +
         `rtt=${Math.round((pair?.currentRoundTripTime || 0) * 1000)}ms ` +
         `recv=${inbound.frameWidth || 0}x${inbound.frameHeight || 0} codec=${codec} ` +
-        `decoder=${inbound.decoderImplementation || '?'} lost=${inbound.packetsLost || 0} | ` +
+        `decoder=${inbound.decoderImplementation || '?'} lost=${lost} loss=${lossPct.toFixed(1)}% ` +
+        `nack=${inbound.nackCount || 0} pli=${inbound.pliCount || 0} ` +
+        `freezes=${freezes}/${Math.round((inbound.totalFreezesDuration || 0) * 1000)}ms ` +
+        `dropped=${inbound.framesDropped || 0} jb=${jbMs}ms smooth=${smoothingMs ? `${smoothingMs}ms` : 'off'} | ` +
         (h
           ? `host: ${h.fps}fps ${h.width}x${h.height} (src ${h.srcWidth || '?'}x${h.srcHeight || '?'}) ` +
-            `${h.codec} encoder=${h.encoder} limit=${h.limit} ${formatInputDiagnostics(h.input)} | `
+            `${h.codec} encoder=${h.encoder} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps qp=${h.qp ?? '?'} ` +
+            `${formatInputDiagnostics(h.input)} | `
           : 'host: ? | ') +
         iceSummary;
-      elViewerStats.title = `${lastDiagnostics}\n(Nhấn để sao chép thông tin chẩn đoán)`;
+      const smoothNote = smoothingMs
+        ? `\nĐang làm mượt: hình trễ thêm ~${Math.max(10, smoothingMs - SMOOTH_ALREADY_SPENT_MS)} ms vì mạng mất gói / giật (tắt trong ⚙ Cài đặt)`
+        : '';
+      elViewerStats.title = `${lastDiagnostics}${smoothNote}\n(Nhấn để sao chép thông tin chẩn đoán)`;
     }, 1000);
   }
 
@@ -3611,6 +3751,13 @@
   elChkClipboardSync.addEventListener('change', async () => {
     const res = await swiftdesk.updateSettings({ allowClipboardSync: elChkClipboardSync.checked });
     if (res.config) currentConfig = res.config;
+  });
+
+  elChkSmoothing.addEventListener('change', async () => {
+    const res = await swiftdesk.updateSettings({ adaptiveSmoothing: elChkSmoothing.checked });
+    if (res.config) currentConfig = res.config;
+    // Takes effect on the next stats tick of a running session (turning it off drops the delay at once)
+    if (!elChkSmoothing.checked && smoothingMs > 0) setViewerPlayoutDelay(0);
   });
 
   elChkSyncDisplay.addEventListener('change', async () => {
