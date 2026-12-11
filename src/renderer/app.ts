@@ -920,14 +920,16 @@
     return `${p.fps}|${p.captureMax.width}x${p.captureMax.height}`;
   }
 
-  async function captureDisplayStream(
-    sourceId: string,
-    quality: Quality
-  ): Promise<MediaStream> {
+  /**
+   * The screen at the quality's capture size and frame rate (with this machine's sound if asked).
+   * Every capture of one screen shares a single Chromium capturer, sized by whichever request opened it:
+   * so anything else that captures the screen (the sound, see captureSystemAudio) asks exactly this too.
+   */
+  async function captureDesktop(sourceId: string, quality: Quality, withAudio: boolean): Promise<MediaStream> {
     const profile = QUALITY_PROFILES[quality];
     const capture = (maxFps: number) =>
       navigator.mediaDevices.getUserMedia({
-        audio: false,
+        audio: withAudio ? ({ mandatory: { chromeMediaSource: 'desktop' } } as any) : false,
         video: {
           mandatory: {
             chromeMediaSource: 'desktop',
@@ -939,17 +941,21 @@
           },
         } as any,
       });
-
-    let stream: MediaStream;
     try {
-      stream = await capture(profile.fps);
+      return await capture(profile.fps);
     } catch (err) {
       if (profile.fps <= 60) throw err;
       // A capturer that refuses the high frame rate still streams, at 60
       console.warn(`[HostWebRTC] ${profile.fps} FPS capture refused, using 60:`, err);
-      stream = await capture(60);
+      return await capture(60);
     }
+  }
 
+  async function captureDisplayStream(
+    sourceId: string,
+    quality: Quality
+  ): Promise<MediaStream> {
+    const stream = await captureDesktop(sourceId, quality, false);
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) {
       applyContentHint(videoTrack, quality);
@@ -960,17 +966,14 @@
   /**
    * Windows: this machine's sound (every app, as heard on its speakers), stereo 48 kHz and without the
    * microphone clean-up (echo cancelling / noise / gain). Chromium captures desktop sound only together
-   * with a desktop picture (asked alone it never answers), so a 1 FPS thumbnail comes along and is
-   * stopped at once; the sound keeps running.
+   * with a desktop picture (asked alone it never answers), so a picture comes along and is stopped at
+   * once; the sound keeps running. That picture is asked exactly like the streamed one, and only once the
+   * streamed one runs: the screen's capturer is shared, and a small picture that opened it first (as a
+   * 160x120 one did) left the stream stuck at 160x90, through quality changes and reconnects.
    */
-  async function captureSystemAudio(sourceId: string): Promise<MediaStreamTrack | null> {
+  async function captureSystemAudio(sourceId: string, quality: Quality): Promise<MediaStreamTrack | null> {
     let timedOut = false;
-    const capture = navigator.mediaDevices.getUserMedia({
-      audio: { mandatory: { chromeMediaSource: 'desktop' } } as any,
-      video: {
-        mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxWidth: 160, maxHeight: 120, maxFrameRate: 1 },
-      } as any,
-    });
+    const capture = captureDesktop(sourceId, quality, true);
     capture.then((s) => timedOut && s.getTracks().forEach((t) => t.stop())).catch(() => {});
     const stream = await Promise.race([
       capture,
@@ -1016,7 +1019,7 @@
       if (hostPeers.get(peer.sessionId) !== peer || peer.audioTrack !== track) return;
       peer.audioCapturing = true;
       window.setTimeout(async () => {
-        const next = await captureSystemAudio(peer.sourceId).catch(() => null);
+        const next = await captureSystemAudio(peer.sourceId, peer.quality).catch(() => null);
         peer.audioCapturing = false;
         if (hostPeers.get(peer.sessionId) !== peer) {
           next?.stop();
@@ -1404,15 +1407,6 @@
   }): Promise<void> {
     const { sessionId, sourceId, displayId, quality } = data;
     cleanupHostSession(sessionId);
-    // Sound for a viewer that plays it, captured alongside the picture (it takes a moment too)
-    let owner: HostPeerSession | null = null;
-    const audioCapture =
-      data.audio && currentPlatform === 'win32'
-        ? captureSystemAudio(sourceId).catch((err) => {
-            console.warn('[HostAudio] Could not capture this machine\'s sound:', err);
-            return null;
-          })
-        : Promise.resolve(null);
 
     try {
       const stream = await captureDisplayStream(sourceId, quality);
@@ -1479,7 +1473,6 @@
         audioCapturing: !!audioSender && currentPlatform === 'win32',
         audioOn: data.audioOn !== false,
       };
-      owner = peerSession;
       const pending = pendingHostSettings.get(sessionId);
       if (pending) {
         pendingHostSettings.delete(sessionId);
@@ -1498,16 +1491,24 @@
       hostPeers.set(sessionId, peerSession);
       if (peerSession.gameMode) reportHostGameMode(); // game mode asked for before the session was set up
       void syncHostAudio(peerSession); // a Mac / "off" says so now; the capture below says the rest
-      void audioCapture.then((track) => {
-        if (!owner || hostPeers.get(sessionId) !== owner) {
-          track?.stop();
-          return;
-        }
-        owner.audioTrack = track;
-        owner.audioCapturing = false;
-        watchHostAudioTrack(owner);
-        void syncHostAudio(owner);
-      });
+      if (peerSession.audioCapturing) {
+        // Only now that the picture's own capture runs (see captureSystemAudio)
+        void captureSystemAudio(peerSession.sourceId, peerSession.quality)
+          .catch((err) => {
+            console.warn('[HostAudio] Could not capture this machine\'s sound:', err);
+            return null;
+          })
+          .then((track) => {
+            if (hostPeers.get(sessionId) !== peerSession) {
+              track?.stop();
+              return;
+            }
+            peerSession.audioTrack = track;
+            peerSession.audioCapturing = false;
+            watchHostAudioTrack(peerSession);
+            void syncHostAudio(peerSession);
+          });
+      }
       await tuneSenderEncoding(peerSession);
 
       // Share encoder health with the viewer so it can tell CPU/bandwidth limits from network issues
@@ -1645,7 +1646,6 @@
       });
     } catch (err) {
       console.error('[HostWebRTC] Failed to start capture:', err);
-      if (!owner) void audioCapture.then((track) => track?.stop());
     }
   }
 
