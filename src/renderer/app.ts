@@ -105,6 +105,7 @@
     statsTimer: number | null;
     maxResolution: MaxResolution | null;
     gameMode?: boolean; // viewer is in game mode: favour frame rate and latency over sharpness
+    sharpLevel?: number; // VP8: index into SHARP_STEPS, set by the sharpness controller (0 = full size)
   }
 
   interface MaxResolution {
@@ -811,10 +812,15 @@
    * capture-to-screen latency / avg QP: 20 Mbps 112 / 22 ms / 42, 25 Mbps 110 / 24 ms / 36,
    * 30 Mbps 102 / 27 ms / 31, 45 Mbps 96 / 30 ms / 22, 60 Mbps 96 / 38 ms. The others keep VP9,
    * the best software screen codec at 60 FPS.
+   * A real game is far harder to encode than that test: Far Cry Primal at 1080p over the internet
+   * (2026-12-11) had the encoder dropping 10-45% of frames at 25 Mbps with the network estimate sitting at
+   * that ceiling, so game mode may go up to 40 Mbps (the game runs at ~60 FPS, so the extra encode time
+   * is not the limit there). The network estimate still decides what is actually sent.
    */
   interface QualityProfile {
     fps: number;
     maxBitrate: number; // bps
+    gameMaxBitrate?: number; // bps, while the viewer is in game mode (defaults to maxBitrate)
     minKbps: number; // SDP x-google-* hints: floor / start / ceiling of the bandwidth estimate
     startKbps: number;
     maxKbps: number;
@@ -830,9 +836,10 @@
     ultimate: {
       fps: 120,
       maxBitrate: 25_000_000,
+      gameMaxBitrate: 40_000_000,
       minKbps: 2000,
       startKbps: 15000,
-      maxKbps: 25000,
+      maxKbps: 40000, // the estimate's ceiling must allow gameMaxBitrate; outside game mode the encoder caps at 25
       maxPixels: 1920 * 1080,
       captureMax: CAPTURE_4K,
       codecs: ['video/vp8', 'video/av1', 'video/vp9', 'video/h264'],
@@ -951,7 +958,76 @@
     if (width && height && Number.isFinite(maxPixels)) {
       scale = Math.max(scale, Math.sqrt((width * height) / maxPixels));
     }
-    return scale;
+    return scale * (SHARP_STEPS[peer.sharpLevel ?? 0] ?? 1);
+  }
+
+  /**
+   * VP8 resolution, picked by the host instead of WebRTC (whose VP8 quality scaling is off, see the
+   * field trial in main/index.ts). WebRTC shrank a busy game from 1080p to 720p as soon as its QP passed
+   * 95 and only went back below QP 29, which a game never reaches: the stream stayed blurry for good.
+   * Here the picture stays full size unless the encoder really drops frames (it encodes fewer than 80% of
+   * the captured ones for 4 s: what the viewer would see as stutter). Then it steps down one size, and
+   * tries full size again after 10 s without drops; a try that fails within 15 s doubles the wait
+   * (30 s -> 5 min), so a link that can't carry it isn't probed over and over.
+   */
+  const SHARP_STEPS = [1, 1.5, 2]; // full size -> 2/3 (1080p -> 720p) -> 1/2
+  const SHARP_WARMUP_MS = 8000; // the first seconds of a session ramp up: not judged
+  const SHARP_SETTLE_MS = 3000; // after a change (new size = keyframe burst)
+  const SHARP_MIN_CAPTURE_FPS = 20; // a still screen captures few frames: nothing to judge
+  const SHARP_STARVED_RATIO = 0.8;
+  const SHARP_HEALTHY_RATIO = 0.95;
+  const SHARP_STARVED_TICKS = 2;
+  const SHARP_HEALTHY_TICKS = 5;
+  const SHARP_RETRY_MS = 30_000;
+  const SHARP_RETRY_MAX_MS = 300_000;
+  const SHARP_PROBE_MS = 15_000;
+
+  function createSharpnessController(startedAt: number) {
+    let lastLevel = 0;
+    let starved = 0;
+    let healthy = 0;
+    let holdUntil = startedAt + SHARP_WARMUP_MS;
+    let backoffMs = SHARP_RETRY_MS;
+    let nextUpAt = 0;
+    let probeUntil = 0; // a step up is on trial until then
+    return {
+      /** One stats tick (2 s): returns the level to use. */
+      tick(s: { level: number; encFps: number; captureFps: number; now: number }): number {
+        const { level, encFps, captureFps, now } = s;
+        if (level !== lastLevel) {
+          // Reset from outside (new quality, resolution, display, game mode): start over at that level
+          lastLevel = level;
+          starved = healthy = 0;
+          backoffMs = SHARP_RETRY_MS;
+          nextUpAt = probeUntil = 0;
+          holdUntil = Math.max(holdUntil, now + SHARP_SETTLE_MS);
+        }
+        if (now < holdUntil) return level;
+        const busy = captureFps >= SHARP_MIN_CAPTURE_FPS;
+        starved = busy && encFps < captureFps * SHARP_STARVED_RATIO ? starved + 1 : 0;
+        healthy = busy && encFps >= captureFps * SHARP_HEALTHY_RATIO ? healthy + 1 : 0;
+        if (probeUntil && now >= probeUntil) {
+          probeUntil = 0; // the step up held
+          backoffMs = SHARP_RETRY_MS;
+        }
+        let next = level;
+        if (starved >= SHARP_STARVED_TICKS && level < SHARP_STEPS.length - 1) {
+          if (probeUntil) backoffMs = Math.min(backoffMs * 2, SHARP_RETRY_MAX_MS); // the step up didn't hold
+          probeUntil = 0;
+          nextUpAt = now + backoffMs;
+          next = level + 1;
+        } else if (level > 0 && healthy >= SHARP_HEALTHY_TICKS && now >= nextUpAt) {
+          probeUntil = now + SHARP_PROBE_MS;
+          next = level - 1;
+        }
+        if (next !== level) {
+          lastLevel = next;
+          starved = healthy = 0;
+          holdUntil = now + SHARP_SETTLE_MS;
+        }
+        return next;
+      },
+    };
   }
 
   /**
@@ -977,7 +1053,7 @@
       }
       const profile = QUALITY_PROFILES[peer.quality];
       const encoding = params.encodings[0];
-      encoding.maxBitrate = profile.maxBitrate;
+      encoding.maxBitrate = peer.gameMode ? profile.gameMaxBitrate ?? profile.maxBitrate : profile.maxBitrate;
       encoding.maxFramerate = peer.quality === 'low' ? (peer.gameMode ? 60 : 30) : profile.fps;
       encoding.scaleResolutionDownBy = senderScale(peer);
       // Ultimate: this stream's packets go first, on the host and (DSCP) on networks that honour it
@@ -1274,6 +1350,9 @@
       let prevFramesEncoded = 0;
       let prevLimit = 'none';
       let lastLimitedLogAt = 0;
+      const sharpness = createSharpnessController(hostSessionStartedAt);
+      let prevBytesSent = 0;
+      let prevBytesAt = 0;
       peerSession.statsTimer = window.setInterval(async () => {
         void reconcileSenderScale(peerSession);
         const input = await swiftdesk.getInputDiagnostics().catch(() => null);
@@ -1314,20 +1393,47 @@
                 : undefined;
             prevQpSum = r.qpSum || 0;
             prevFramesEncoded = framesEncoded;
-            // Logged right after connecting, whenever the encoder's limit changes, and every 10 s while it
-            // stays limited (bandwidth = the picture is being shrunk / blurred to fit the network)
-            const limit = r.qualityLimitationReason || 'none';
             const now = Date.now();
+            // What the encoder really sent this tick (bwe= is only what the network estimate allows)
+            const sentKbps =
+              prevBytesAt && r.bytesSent >= prevBytesSent
+                ? Math.round(((r.bytesSent - prevBytesSent) * 8) / (now - prevBytesAt))
+                : undefined;
+            prevBytesSent = r.bytesSent || 0;
+            prevBytesAt = now;
+            // VP8: the host picks the resolution from the frames the encoder drops (see SHARP_STEPS)
+            const sharpBefore = peerSession.sharpLevel ?? 0;
+            if (/vp8/i.test(codec?.mimeType || '')) {
+              const level = sharpness.tick({ level: sharpBefore, encFps: r.framesPerSecond || 0, captureFps, now });
+              if (level !== sharpBefore) {
+                console.log(
+                  `[HostSharpness] ${r.frameWidth}x${r.frameHeight} ${level > sharpBefore ? 'down' : 'up'} to step ${level} ` +
+                    `(1/${SHARP_STEPS[level]}): encoded ${Math.round(r.framesPerSecond || 0)} of ${captureFps} captured fps`
+                );
+                peerSession.sharpLevel = level;
+                void tuneSenderEncoding(peerSession);
+              }
+            } else if (sharpBefore) {
+              peerSession.sharpLevel = 0; // codec changed away from VP8: WebRTC adapts that one itself
+              void tuneSenderEncoding(peerSession);
+            }
+            // Logged right after connecting, whenever the encoder's limit changes, and every 10 s while it
+            // stays limited (bandwidth = the picture is being shrunk / blurred to fit the network). A host
+            // step down counts as bandwidth too: the encoder was dropping frames for lack of bits.
+            const webrtcLimit = r.qualityLimitationReason || 'none';
+            const limit = webrtcLimit === 'none' && peerSession.sharpLevel ? 'bandwidth' : webrtcLimit;
             const logIt =
               now - hostSessionStartedAt < HEALTH_LOG_WINDOW_MS ||
               limit !== prevLimit ||
+              (peerSession.sharpLevel ?? 0) !== sharpBefore ||
               (limit !== 'none' && now - lastLimitedLogAt >= 10_000);
             prevLimit = limit;
             if (logIt) {
               if (limit !== 'none') lastLimitedLogAt = now;
               console.log(
                 `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} capture=${captureFps} ${r.frameWidth}x${r.frameHeight} ` +
-                  `limit=${limit} bwe=${bweKbps}kbps qp=${qp ?? '?'} game=${peerSession.gameMode ? 1 : 0} ` +
+                  `limit=${limit} bwe=${bweKbps}kbps sent=${sentKbps ?? '?'}kbps qp=${qp ?? '?'} sharp=${peerSession.sharpLevel ?? 0} ` +
+                  `game=${peerSession.gameMode ? 1 : 0} ` +
                   `encode=${r.framesEncoded ? ((r.totalEncodeTime / r.framesEncoded) * 1000).toFixed(1) : '?'}ms coalesced=${coalesced} ` +
                   formatInputDiagnostics(input)
               );
@@ -1466,6 +1572,7 @@
       try {
         await replaceHostCapture(peer, msg.sourceId);
         peer.activeDisplayId = String(msg.displayId || '');
+        peer.sharpLevel = 0; // judged again from full size
         // The new display may have a different capture size: recompute the downscale
         await tuneSenderEncoding(peer);
       } catch (err) {
@@ -1484,6 +1591,7 @@
       if (track) {
         applyContentHint(track, peer.quality, peer.gameMode);
       }
+      peer.sharpLevel = 0;
       await tuneSenderEncoding(peer);
       // A different codec (VP8 for ultimate) needs a new offer; the session keeps running meanwhile
       if (QUALITY_PROFILES[previous].codecs[0] !== QUALITY_PROFILES[peer.quality].codecs[0]) {
@@ -1493,11 +1601,13 @@
       peer.gameMode = !!msg.on;
       const track = peer.stream?.getVideoTracks()[0];
       if (track) applyContentHint(track, peer.quality, peer.gameMode);
+      peer.sharpLevel = 0; // game mode has its own bitrate: try full size again
       await tuneSenderEncoding(peer);
       console.log(`[HostWebRTC] ${msg.sessionId} game mode ${peer.gameMode ? 'on' : 'off'}`);
     } else if (msg.type === 'change-resolution') {
       peer.maxResolution = msg.maxResolution || null;
       peer.relayLastDataUrl = '';
+      peer.sharpLevel = 0;
       await tuneSenderEncoding(peer);
     }
   }

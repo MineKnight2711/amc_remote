@@ -48,7 +48,16 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // network jitter shows as uneven frame pacing rather than as added delay. Over a lossy internet path the
 // viewer adds a small fixed delay per connection when it sees trouble (updateViewerSmoothing in app.ts,
 // which relies on this trial pinning the max at 0).
-app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/');
+// WebRTC-Video-QualityScaling: WebRTC's defaults (29,95,...,1) with VP8's two triggers turned off: the
+// high QP threshold raised to 127 (VP8's maximum, never exceeded) and frame-drop scaling off (last 0).
+// With them, a busy game at 1080p dropped to 720p within seconds and never came back (it waits for QP
+// < 29), so the picture stayed blurry. The host now picks the VP8 resolution itself from the frames the
+// encoder really drops (createSharpnessController in app.ts). VP9 / AV1 / H.264 keep WebRTC's values.
+app.commandLine.appendSwitch(
+  'force-fieldtrials',
+  'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/' +
+    'WebRTC-Video-QualityScaling/Enabled-29,127,149,205,24,37,26,36,0.9995,0.9999,0/'
+);
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
