@@ -100,6 +100,7 @@ macOS chỉ chụp được màn hình nhanh bằng tần số quét của nó. 
 - Khi bật Chế độ game, máy đích chuyển sang ưu tiên **giữ khung hình** thay vì giữ độ nét chữ, để camera mượt hơn.
 - Trong lúc có người điều khiển, mọi tiến trình SwiftDesk trên máy đích chạy ở độ ưu tiên **Above Normal**, để game không chiếm hết CPU của khâu quay/mã hoá hình. Nếu bạn cài Chế độ Admin trước bản này, chạy lại `npm run win:admin` một lần để task cũng chạy ở mức Normal.
 - Nên: để game ở chế độ **Borderless / Windowed fullscreen** (fullscreen độc quyền đôi khi không quay màn hình được), chọn chất lượng "Cân bằng" hoặc độ phân giải thấp hơn để giảm độ trễ, và bật **Chế độ Admin** trên máy Windows nếu game/launcher chạy quyền Admin.
+- **Bấm phím di chuyển (W/A/S/D) là game đứng, FPS tụt còn ~1:** thường do **bộ gõ tiếng Việt trên máy đích** (EVKey, UniKey, OpenKey đang ở chế độ V). Bộ gõ móc vào mọi phím của Windows, kể cả phím SwiftDesk gửi tới, và giữ lại ~1 giây mỗi lần; game đứng hình theo. Trên máy đích: bấm biểu tượng bộ gõ ở khay hệ thống để chuyển sang **E** khi chơi (hoặc thoát bộ gõ, hoặc cho game vào danh sách loại trừ của bộ gõ). SwiftDesk tự báo khi thấy máy đích bị giữ phím như vậy; dòng chẩn đoán có `hooks=EVKey` và `perf=…/1281max`. Trong Chế độ game, phím giữ (đi bộ) chỉ còn gửi một lần nhấn và một lần nhả, không gửi lặp ~30 lần/giây như khi gõ chữ.
 - Giới hạn: game có anti-cheat cấp kernel (Valorant, một số game online) có thể bỏ qua chuột/phím giả lập.
 
 ## 3. Các vấn đề / việc cần xử lý về sau

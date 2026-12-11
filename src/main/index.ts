@@ -157,6 +157,42 @@ function inputServiceDiagnostics(): Promise<Record<string, unknown> | null> {
   });
 }
 
+// Vietnamese input methods that hook every key on the machine. EVKey in Vietnamese mode was seen
+// stalling each injected key for ~1.3 s (the game froze with it, 2026-12-09), so a stall report names it.
+const KEY_HOOK_TOOLS: Array<[RegExp, string]> = [
+  [/^evkey(64|32)?\.exe$/i, 'EVKey'],
+  [/^unikey(nt)?\.exe$/i, 'UniKey'],
+  [/^openkey(64|32)?\.exe$/i, 'OpenKey'],
+];
+let keyHookTools = '';
+let keyHookToolsCheckedAt = 0;
+let keyHookToolsChecking = false;
+
+/** Cached; a stale value triggers one background re-check (tasklist), never a wait. */
+function runningKeyHookTools(): string {
+  if (process.platform !== 'win32') return '';
+  if (!keyHookToolsChecking && Date.now() - keyHookToolsCheckedAt > 30_000) {
+    keyHookToolsChecking = true;
+    execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+      keyHookToolsChecking = false;
+      keyHookToolsCheckedAt = Date.now();
+      if (err) return;
+      const names = new Set<string>();
+      for (const line of String(stdout).split(/\r?\n/)) {
+        const image = /^"([^"]+)"/.exec(line)?.[1];
+        const tool = image && KEY_HOOK_TOOLS.find(([re]) => re.test(image))?.[1];
+        if (tool) names.add(tool);
+      }
+      keyHookTools = [...names].join('+');
+    });
+  }
+  return keyHookTools;
+}
+
+// A single injection call blocked this long means something on the host held the keyboard / mouse
+// queue (a key hook, a hung app): logged so a "1 fps while I press keys" report can be traced
+const INJECT_STALL_LOG_MS = 400;
+
 const isMultiInstanceAllowed = process.argv.includes('--multi-instance');
 // Build this process started from; compared when a second instance is launched (see buildStamp)
 const startupBuildStamp = buildStamp();
@@ -382,14 +418,22 @@ function registerIpcHandlers(): void {
   ipcMain.on('window:titlebar-height', (_event, height: number) => setTitleBarHeight(Number(height) || TITLEBAR_HEIGHT));
 
   ipcMain.handle('app:get-input-diagnostics', async () => {
-    const local = inputController.getDiagnostics();
+    const local: Record<string, unknown> = { ...inputController.getDiagnostics(), keyHookTools: runningKeyHookTools() };
     if (!inputController.hasRemoteInjector()) return local;
     // Key counters and mouse mapping live in the input service; elevation info is the same either way
     const remote = await inputServiceDiagnostics();
     // perf* are then the service's; keep the main thread's own stall too
-    return remote
+    const diag: Record<string, unknown> = remote
       ? { ...local, ...remote, mainLoopLagMs: local.perfLoopLagMs, inputService: 'on' }
       : { ...local, inputService: 'no-reply' };
+    const stallMs = Number(diag.perfMaxMs) || 0;
+    if (stallMs >= INJECT_STALL_LOG_MS) {
+      console.warn(
+        `[InputService] Injection stalled ${stallMs} ms (${diag.perfEvents} events, main loop lag ${diag.mainLoopLagMs ?? '?'} ms` +
+          `, keys ${diag.keysPosted ?? '?'}/${diag.keysReceived ?? '?'}, hooks: ${local.keyHookTools || 'none seen'})`
+      );
+    }
+    return diag;
   });
 
   // Host WebRTC signaling back to connected client (works for both WS and Cloud ID)

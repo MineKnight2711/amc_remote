@@ -174,7 +174,36 @@
       (input.admin !== undefined ? ` admin=${b(input.admin)} blockedBy=${input.inputBlockedBy || 'none'}` : '') +
       ` perf=${input.perfEvents ?? '?'}ev/${input.perfAvgMs ?? '?'}avg/${input.perfMaxMs ?? '?'}max/${input.perfLoopLagMs ?? '?'}lag` +
       (input.mainLoopLagMs !== undefined ? ` mainLag=${input.mainLoopLagMs}` : '') +
+      (input.keyHookTools !== undefined ? ` hooks=${input.keyHookTools || 'none'}` : '') +
       ']'
+    );
+  }
+
+  // Windows host: one injected key / click held up for seconds (a key hook such as a Vietnamese IME
+  // on the host). The game freezes with it, so the stream drops to ~1 fps while keys are pressed.
+  // Warned once per session, after it happened on two stats ticks within 20 s.
+  const HOST_INPUT_STALL_MS = 400;
+  let hostInputStallAt: number[] = [];
+  let hostInputStallWarned = false;
+  function noteHostInputStall(input: Record<string, unknown> | null | undefined): void {
+    const stallMs = Number(input?.perfMaxMs) || 0;
+    if (hostInputStallWarned || stallMs < HOST_INPUT_STALL_MS) return;
+    const now = Date.now();
+    hostInputStallAt = [...hostInputStallAt.filter((t) => now - t < 20_000), now];
+    if (hostInputStallAt.length < 2) return;
+    hostInputStallWarned = true;
+    const secs = (stallMs / 1000).toFixed(1).replace('.', ',');
+    const tools = typeof input?.keyHookTools === 'string' ? input.keyHookTools : '';
+    console.warn(`[ClientViewer] Host input stalled ${stallMs} ms (hooks: ${tools || 'none seen'})`);
+    showToast(
+      tools
+        ? `Máy đích bị đứng ~${secs} s mỗi lần nhận phím, game đứng hình theo. ${tools} (bộ gõ) đang chạy trên ` +
+            `máy đích và giữ phím lại: bấm biểu tượng ${tools} ở khay hệ thống máy đích để chuyển sang E (tiếng Anh) ` +
+            `khi chơi, hoặc thoát hẳn ${tools}.`
+        : `Máy đích bị đứng ~${secs} s mỗi lần nhận phím, game đứng hình theo. Thường do phần mềm bắt phím ` +
+            '(bộ gõ, macro, phần mềm chuột/bàn phím) trên máy đích: tắt thử từng cái khi chơi.',
+      'error',
+      16000
     );
   }
 
@@ -1744,6 +1773,7 @@
       noteHostActivity();
       lastHostDiag = msg;
       noteHostInputState(msg.input);
+      noteHostInputStall(msg.input);
       return;
     }
 
@@ -1825,6 +1855,8 @@
       lastClipboardSent = '';
       lastClipboardToken = null;
       hostInputBlockedBy = null;
+      hostInputStallAt = [];
+      hostInputStallWarned = false;
       window.setTimeout(() => syncClipboardToRemote(), 1500);
       elBtnConnectNow.disabled = false;
       elConnectStatusMsg.textContent = '';
@@ -1937,6 +1969,7 @@
             data.srcWidth !== lastHostStats?.srcWidth || data.srcHeight !== lastHostStats?.srcHeight;
           lastHostStats = data;
           noteHostInputState(data.input);
+          noteHostInputStall(data.input);
           lastHostStatsAt = Date.now();
           if (srcChanged) renderResolutionSelect(); // "Gốc" label shows the real capture size
         }
@@ -2943,6 +2976,10 @@
     if (isGamePointerLocked() && e.ctrlKey && e.altKey && MODIFIER_KEY_CODES.has(code)) {
       releaseGamePointer(); // Ctrl+Alt: give the mouse back (like VMware); the keys still go through
     }
+    // Game mode: a held key (W to walk) is one keydown and one keyup for the game. The ~30/s auto-repeats
+    // were each injected again, and a key hook on the host (Vietnamese IME) can hold every one of them up.
+    // (Only once the first keydown did reach the remote: a key already held when game mode began still goes.)
+    if (e.repeat && isGamePointerLocked() && (pressedKeys.has(code) || keysSentAsText.has(code))) return;
     if (isLocallyComposedCharacter(e, code)) {
       keysSentAsText.add(code);
       sendKeyOrdered({ type: 'text', text: e.key });
@@ -2987,7 +3024,9 @@
       sendRemoteKeyUp(k.code, k.keyCode, '');
       return;
     }
+    const isRepeat = capturedDown.has(k.code); // the OS auto-repeats a held key as more keydowns
     capturedDown.add(k.code);
+    if (isRepeat && isGamePointerLocked() && !capturedSwallowed.has(k.code)) return; // see the DOM keydown path
     if (isGamePointerLocked()) {
       const ctrl = capturedDown.has('ControlLeft') || capturedDown.has('ControlRight');
       const alt = capturedDown.has('AltLeft') || capturedDown.has('AltRight');
