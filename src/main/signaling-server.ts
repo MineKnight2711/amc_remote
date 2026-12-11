@@ -571,6 +571,10 @@ export class HostSignalingServer {
   private triggerHostWebRTCIfNeeded(session: ClientSession): void {
     if (session.webrtcStarted) return;
     session.webrtcStarted = true;
+    console.log(
+      `[SignalingServer] Starting WebRTC for ${session.sessionId} (${session.transport}, ` +
+        `sound: ${session.audioCapable ? (session.audioOn !== false ? 'yes' : 'muted') : 'viewer cannot play it'})`
+    );
     this.notifyRenderer('host:start-webrtc', {
       sessionId: session.sessionId,
       sourceId: session.primarySourceId,
@@ -664,6 +668,10 @@ export class HostSignalingServer {
       session.primarySourceId = primaryDisplay?.id;
       session.primaryDisplayId = primaryDisplay?.displayId;
       session.connectedAt = Date.now();
+      // Said here too (not only in client-webrtc-ready): over the cloud broker that message can come
+      // after the 600 ms fallback below has already started the stream without sound
+      session.audioCapable = msg.audio === true;
+      session.audioOn = msg.audioOn !== false;
 
       this.sendToSession(session, {
         type: 'auth-success',
@@ -696,8 +704,8 @@ export class HostSignalingServer {
     }
 
     if (msg.type === 'client-webrtc-ready') {
-      session.audioCapable = msg.audio === true;
-      session.audioOn = msg.audioOn !== false;
+      if (msg.audio === true) session.audioCapable = true;
+      if (msg.audioOn !== undefined) session.audioOn = msg.audioOn !== false;
       this.triggerHostWebRTCIfNeeded(session);
       return;
     }

@@ -985,7 +985,7 @@
     return stream.getAudioTracks()[0] ?? null;
   }
 
-  /** What the viewer is told about this machine's sound. 'pending' (still capturing) isn't said. */
+  /** What the viewer is told about this machine's sound ('pending': still capturing). */
   function hostAudioState(peer: HostPeerSession): string {
     if (currentPlatform !== 'win32') return 'unsupported';
     if (currentConfig?.shareAudio === false) return 'off';
@@ -1001,7 +1001,7 @@
     if (peer.audioSender.track !== send) {
       await peer.audioSender.replaceTrack(send).catch((err) => console.warn('[HostAudio] replaceTrack failed:', err));
     }
-    if (state !== 'pending' && peer.audioState !== state) {
+    if (peer.audioState !== state) {
       peer.audioState = state;
       swiftdesk.sendSignalToClient(peer.sessionId, { type: 'audio-state', state });
       console.log(`[HostAudio] ${peer.sessionId} ${state}${send ? '' : ' (not sending)'}`);
@@ -1942,6 +1942,10 @@
       password: passwordToUse,
       trustToken: trustTokenToUse,
       quality: clientQuality,
+      // This viewer plays the host's sound. Said here, not only in client-webrtc-ready: over the broker
+      // that one can arrive after the host has already started the stream (without sound)
+      audio: true,
+      audioOn: viewerAudioOn(),
     };
     void getViewerDisplay().then((viewerDisplay) => {
       swiftdesk.sendClientCloudMessage(formattedId, { ...authRequest, viewerDisplay });
@@ -2018,6 +2022,8 @@
           trustToken: trustTokenToUse,
           quality: clientQuality,
           viewerDisplay,
+          audio: true, // see connectViaCloudId
+          audioOn: viewerAudioOn(),
         })
       );
     };
@@ -3099,8 +3105,8 @@
   }
 
   // --- Sound from the remote machine (🔊 on the toolbar) ---
-  // remoteAudioState: what the host said about its sound ('on' | 'off' | 'unsupported' | 'failed';
-  // '' = nothing yet, e.g. an older SwiftDesk there)
+  // remoteAudioState: what the host said about its sound ('pending' | 'on' | 'off' | 'unsupported' |
+  // 'failed'; '' = nothing yet, e.g. an older SwiftDesk there)
   let remoteAudioState = '';
 
   function viewerAudioOn(): boolean {
@@ -3109,6 +3115,8 @@
 
   function audioUnavailableReason(): string {
     switch (remoteAudioState) {
+      case 'pending':
+        return 'Máy đích đang chuẩn bị âm thanh...';
       case 'off':
         return 'Máy đích đang tắt "Gửi âm thanh máy này" trong Cài đặt';
       case 'unsupported':
@@ -3117,7 +3125,7 @@
         return 'Máy đích không lấy được âm thanh (không có loa / thiết bị phát?)';
       default:
         return sessionEstablished
-          ? 'Máy đích chưa gửi âm thanh: cập nhật SwiftDesk trên máy đích'
+          ? 'Máy đích chưa gửi âm thanh: hãy kết nối lại, hoặc cập nhật SwiftDesk trên máy đích'
           : 'Âm thanh của máy đích';
     }
   }
