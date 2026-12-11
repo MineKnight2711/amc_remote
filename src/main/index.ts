@@ -44,6 +44,17 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Windows: hardware video encoding (NVIDIA NVENC / Intel Quick Sync / AMD through Media Foundation) only
+// shows up with the GPU process unsandboxed: in Electron 45 with the sandbox on, WebRTC and WebCodecs
+// list no hardware encoder at all, so streams are encoded in software, on the CPU the game needs. Measured
+// on the Legion (i9-14900HX + RTX 5070), 1080p60 at 40 Mbps: H.264 on Quick Sync 4.9 ms/frame vs VP8
+// ~10 ms, 1080p120 holds at 4.4 ms, and the whole loop takes ~1.6% of the CPU instead of ~8.4%. Chromium
+// then also encodes VP9 on the GPU when it has a VP9 encoder (Intel: Balanced / Low). The trade-off: the
+// GPU process (which also decodes video received from a host) runs without the sandbox's extra layer.
+// Set SWIFTDESK_GPU_SANDBOX=1 to keep it (software encoding again).
+if (process.platform === 'win32' && process.env.SWIFTDESK_GPU_SANDBOX !== '1') {
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+}
 // Show each remote frame as soon as it's decoded (what cloud gaming does) instead of holding it in a
 // smoothing jitter buffer. Measured on 1080p: frame-ready latency ~100 ms -> ~17 ms. The cost is that
 // network jitter shows as uneven frame pacing rather than as added delay. Over a lossy internet path the
@@ -53,11 +64,14 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // high QP threshold raised to 127 (VP8's maximum, never exceeded) and frame-drop scaling off (last 0).
 // With them, a busy game at 1080p dropped to 720p within seconds and never came back (it waits for QP
 // < 29), so the picture stayed blurry. The host now picks the VP8 resolution itself from the frames the
-// encoder really drops (createSharpnessController in app.ts). VP9 / AV1 / H.264 keep WebRTC's values.
+// encoder really drops (createSharpnessController in app.ts). H.264 (the hardware encoder, Ultimate /
+// Ultra on Windows) gets the same rule: its high threshold goes from 37 to 51, H.264's maximum. Quick
+// Sync at 2.5 Mbps (average QP 38) kept 1080p with either value in tests, so this only guards against
+// WebRTC scaling it on other GPUs or versions. VP9 / AV1 keep WebRTC's values.
 app.commandLine.appendSwitch(
   'force-fieldtrials',
   'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/' +
-    'WebRTC-Video-QualityScaling/Enabled-29,127,149,205,24,37,26,36,0.9995,0.9999,0/'
+    'WebRTC-Video-QualityScaling/Enabled-29,127,149,205,24,51,26,36,0.9995,0.9999,0/'
 );
 
 let mainWindow: BrowserWindow | null = null;
@@ -132,7 +146,10 @@ function startInputService(): void {
   child.on('message', (msg: { type?: string; id?: number; text?: string; diag?: Record<string, unknown> }) => {
     if (msg?.type === 'clipboard-set' && typeof msg.text === 'string') {
       inputController.handleEvent({ type: 'clipboard-set', text: msg.text }, store.get().allowClipboardSync);
-      child.postMessage({ type: 'clipboard-done', id: msg.id });
+      // The service holds the input that follows (Ctrl+V) until the text is really on the clipboard
+      void inputController.clipboardSettled().then(() => {
+        if (inputService === child) child.postMessage({ type: 'clipboard-done', id: msg.id });
+      });
     } else if (msg?.type === 'diag' && typeof msg.id === 'number') {
       inputServiceDiagWaiters.get(msg.id)?.(msg.diag || null);
       inputServiceDiagWaiters.delete(msg.id);
@@ -376,9 +393,9 @@ function createMainWindow(): void {
   mainWindow.webContents.on('did-finish-load', () => connectInputPort());
 
   // Renderer diagnostics ([HostWebRTC] / [ClientViewer] lines, warnings, errors) go to the log file too
-  mainWindow.webContents.on('console-message', (_e, level, message) => {
-    if (level >= 2 || message.startsWith('[')) {
-      writeLine(level >= 3 ? 'RENDERER-ERROR' : 'RENDERER', message);
+  mainWindow.webContents.on('console-message', ({ level, message }) => {
+    if (level === 'warning' || level === 'error' || message.startsWith('[')) {
+      writeLine(level === 'error' ? 'RENDERER-ERROR' : 'RENDERER', message);
     }
   });
 
@@ -681,9 +698,7 @@ function registerIpcHandlers(): void {
     return updated.trustedControllers;
   });
 
-  ipcMain.handle('app:read-clipboard', () => {
-    return clipboard.readText();
-  });
+  ipcMain.handle('app:read-clipboard', () => clipboard.readText());
 
   ipcMain.handle('app:clipboard-token', () => clipboardChangeToken());
 
@@ -704,8 +719,8 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('app:write-clipboard', (_event, text: string) => {
-    clipboard.writeText(text || '');
+  ipcMain.handle('app:write-clipboard', async (_event, text: string) => {
+    await clipboard.writeText(text || '');
     return true;
   });
 }

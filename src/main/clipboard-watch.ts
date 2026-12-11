@@ -61,9 +61,10 @@ export function noteClipboardFromRemote(text: string): void {
   lastExchangedText = text;
 }
 
-function readTextSafe(): string {
+// Electron 44+: clipboard reads and writes are asynchronous
+async function readTextSafe(): Promise<string> {
   try {
-    return clipboard.readText() || '';
+    return (await clipboard.readText()) || '';
   } catch {
     return '';
   }
@@ -78,6 +79,7 @@ export class HostClipboardWatcher {
   private timer: NodeJS.Timeout | null = null;
   private lastToken: number | null = null;
   private lastText = '';
+  private polling = false;
 
   constructor(
     private readonly onCopied: (text: string) => void,
@@ -87,21 +89,29 @@ export class HostClipboardWatcher {
   public setActive(on: boolean): void {
     if (on && !this.timer) {
       this.lastToken = clipboardChangeToken();
-      if (this.lastToken === null) this.lastText = readTextSafe();
-      this.timer = setInterval(() => this.poll(), this.intervalMs);
+      if (this.lastToken === null) void readTextSafe().then((text) => (this.lastText = text));
+      this.timer = setInterval(() => void this.poll(), this.intervalMs);
     } else if (!on && this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
   }
 
-  private poll(): void {
+  private async poll(): Promise<void> {
+    if (this.polling) return; // the last read hasn't finished
     const token = clipboardChangeToken();
     if (token !== null) {
       if (token === this.lastToken) return; // nothing new copied: don't touch the clipboard
       this.lastToken = token;
     }
-    const text = readTextSafe();
+    this.polling = true;
+    let text: string;
+    try {
+      text = await readTextSafe();
+    } finally {
+      this.polling = false;
+    }
+    if (!this.timer) return; // the watch stopped meanwhile
     if (token === null) {
       if (text === this.lastText) return;
       this.lastText = text;

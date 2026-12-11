@@ -48,7 +48,6 @@ export class AutoStartManager {
     try {
       app.setLoginItemSettings({
         openAtLogin: enable,
-        openAsHidden: true,
         path: execPath,
         args,
       });

@@ -179,6 +179,11 @@ export class InputController {
   // Windows: when set, input is injected by the separate input service process instead of this one
   private remoteInjector: ((msg: InputServiceMessage) => void) | null = null;
 
+  // Electron 44+ writes the clipboard asynchronously. Input handled here that arrives meanwhile (the
+  // viewer's Ctrl+V right after its clipboard) waits for the write, so it pastes the new text.
+  private clipboardWrite: Promise<void> | null = null;
+  private afterClipboard: Array<{ event: RemoteInputEvent; allowClipboard: boolean }> = [];
+
   /**
    * @param loginWindow macOS pre-login instance (runs as root at the login screen).
    * @param opts allowKeyInject: attempt the experimental login-window key path; crashGuardFile: marker;
@@ -466,6 +471,10 @@ export class InputController {
       this.remoteInjector({ type: 'event', event });
       return;
     }
+    if (this.clipboardWrite) {
+      this.afterClipboard.push({ event, allowClipboard });
+      return;
+    }
     const startedAt = performance.now();
     try {
       switch (event.type) {
@@ -513,7 +522,7 @@ export class InputController {
         case 'clipboard-set': {
           if (allowClipboard && typeof event.text === 'string') {
             noteClipboardFromRemote(event.text); // so the host's clipboard watch doesn't echo it back
-            clipboard.writeText(event.text);
+            this.writeClipboard(event.text);
           }
           break;
         }
@@ -525,6 +534,24 @@ export class InputController {
     this.perf.events++;
     this.perf.totalMs += elapsedMs;
     this.perf.maxMs = Math.max(this.perf.maxMs, elapsedMs);
+  }
+
+  /** Resolves once the clipboard text from the viewer is in place (at once if none is being written). */
+  public clipboardSettled(): Promise<void> {
+    return this.clipboardWrite ?? Promise.resolve();
+  }
+
+  private writeClipboard(text: string): void {
+    const write: Promise<void> = Promise.resolve()
+      .then(() => clipboard.writeText(text))
+      .catch((err) => console.error('[InputController] Could not write the clipboard:', err))
+      .then(() => {
+        if (this.clipboardWrite !== write) return;
+        this.clipboardWrite = null;
+        // In arrival order; another clipboard write among them queues the rest behind it again
+        for (const queued of this.afterClipboard.splice(0)) this.handleEvent(queued.event, queued.allowClipboard);
+      });
+    this.clipboardWrite = write;
   }
 
   /**

@@ -868,7 +868,9 @@
   // ============================================================================
 
   /**
-   * What each quality streams. Software encoders are the ceiling (Electron has no hardware encoding):
+   * What each quality streams. On a Windows host with a GPU encoder, Ultimate and Ultra send H.264 High
+   * from it (hardwareH264, see usesHardwareH264): the frame rate then no longer depends on CPU time the
+   * game also needs. Without one, software encoders are the ceiling:
    * measured on an i9-14900HX, full-motion 1080p takes ~7 ms/frame with VP8 vs ~9-12 ms with AV1 / VP9,
    * and 1440p tops out at ~70 FPS whatever the codec. So "ultimate" caps the picture at ~1080p worth of
    * pixels to reach 120 FPS and uses VP8. Its bitrate stays at 25 Mbps even on a gigabit link: every bit
@@ -890,7 +892,8 @@
     maxKbps: number;
     maxPixels: number; // per frame, on top of the viewer's own resolution limit
     captureMax: { width: number; height: number };
-    codecs: readonly string[]; // preference order
+    codecs: readonly string[]; // preference order (software encoders)
+    hardwareH264?: boolean; // H.264 High on the GPU encoder first, when the host has one
   }
 
   const SCREEN_CODEC_ORDER = ['video/vp9', 'video/av1', 'video/vp8', 'video/h264'];
@@ -907,8 +910,9 @@
       maxPixels: 1920 * 1080,
       captureMax: CAPTURE_4K,
       codecs: ['video/vp8', 'video/av1', 'video/vp9', 'video/h264'],
+      hardwareH264: true,
     },
-    ultra: { fps: 60, maxBitrate: 25_000_000, minKbps: 1000, startKbps: 12000, maxKbps: 25000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER },
+    ultra: { fps: 60, maxBitrate: 25_000_000, minKbps: 1000, startKbps: 12000, maxKbps: 25000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER, hardwareH264: true },
     balanced: { fps: 60, maxBitrate: 10_000_000, minKbps: 600, startKbps: 6000, maxKbps: 10000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER },
     low: { fps: 30, maxBitrate: 3_500_000, minKbps: 300, startKbps: 2500, maxKbps: 4000, maxPixels: Infinity, captureMax: { width: 1920, height: 1080 }, codecs: SCREEN_CODEC_ORDER },
   };
@@ -1049,18 +1053,44 @@
   }
 
   /**
-   * Electron encodes screen content in software (H.264 = OpenH264, not the GPU), so pick the fastest
-   * software codec for the quality. Measured on 2560x1600 screen content at 60 FPS: VP9 ~56 FPS, AV1 ~57,
-   * VP8 ~35-45, H.264 only ~15 FPS; VP9 is preferred over AV1 since it is mature and hardware-decoded
-   * almost everywhere. Ultimate (1080p, 120 FPS, motion): VP8 ~117 FPS, AV1 ~107, VP9 ~80.
+   * Windows host with a GPU video encoder (NVIDIA NVENC, Intel Quick Sync, AMD; through Media Foundation,
+   * which needs the GPU process unsandboxed, see main/index.ts). Chromium offers H.264 High (profile 64)
+   * as a send codec only when such an encoder is there, so that is the test. Measured on the Legion,
+   * full-motion 1080p at 40 Mbps: Quick Sync 60 FPS at 4.9 ms/frame and 120 FPS at 4.4 ms, VP8 ~10 ms on
+   * the CPU cores the game needs too. A Mac host keeps the software codecs (VideoToolbox untested here).
+   */
+  function isH264High(codec: RTCRtpCodec): boolean {
+    const fmtp = codec.sdpFmtpLine || '';
+    return codec.mimeType.toLowerCase() === 'video/h264' && /profile-level-id=64/i.test(fmtp) && /packetization-mode=1/.test(fmtp);
+  }
+
+  function usesHardwareH264(quality: Quality): boolean {
+    if (currentPlatform !== 'win32' || !QUALITY_PROFILES[quality].hardwareH264) return false;
+    // Not cached: the list can be incomplete while the GPU process is still starting
+    return (RTCRtpSender.getCapabilities?.('video')?.codecs || []).some(isH264High);
+  }
+
+  /** The codec a quality asks for first: switching to a quality with another one needs a new offer. */
+  function firstCodecChoice(quality: Quality): string {
+    return usesHardwareH264(quality) ? 'h264-high-hw' : QUALITY_PROFILES[quality].codecs[0];
+  }
+
+  /**
+   * The H.264 High encoder on the GPU when the quality uses it (usesHardwareH264). Otherwise, and as the
+   * fallback for a viewer that can't decode H.264 High, the fastest software codec for the quality.
+   * Measured on 2560x1600 screen content at 60 FPS: VP9 ~56 FPS, AV1 ~57, VP8 ~35-45, H.264 (OpenH264)
+   * only ~15 FPS; VP9 is preferred over AV1 since it is mature and hardware-decoded almost everywhere.
+   * Ultimate (1080p, 120 FPS, motion): VP8 ~117 FPS, AV1 ~107, VP9 ~80.
    */
   function preferFastScreenCodec(pc: RTCPeerConnection, sender: RTCRtpSender, quality: Quality): void {
     const order = QUALITY_PROFILES[quality].codecs;
     const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
     const capabilities = RTCRtpReceiver.getCapabilities('video');
     if (!transceiver || !capabilities || typeof transceiver.setCodecPreferences !== 'function') return;
+    const hardwareH264 = usesHardwareH264(quality);
 
     const rank = (codec: RTCRtpCodec): number => {
+      if (hardwareH264 && isH264High(codec)) return -1;
       const idx = order.indexOf(codec.mimeType.toLowerCase());
       // RTX / RED / FEC keep their relative order after the media codecs
       return idx === -1 ? order.length : idx;
@@ -1101,8 +1131,8 @@
   }
 
   /**
-   * VP8 resolution, picked by the host instead of WebRTC (whose VP8 quality scaling is off, see the
-   * field trial in main/index.ts). WebRTC shrank a busy game from 1080p to 720p as soon as its QP passed
+   * VP8 / H.264 resolution, picked by the host instead of WebRTC (whose QP scaling is off for both, see
+   * the field trial in main/index.ts). WebRTC shrank a busy game from 1080p to 720p as soon as its QP passed
    * 95 and only went back below QP 29, which a game never reaches: the stream stayed blurry for good.
    * Here the picture stays full size unless the encoder really drops frames (it encodes fewer than 80% of
    * the captured ones for 4 s: what the viewer would see as stutter). Then it steps down one size, and
@@ -1521,6 +1551,7 @@
       let prevQpSum = 0;
       let prevFramesEncoded = 0;
       let prevLimit = 'none';
+      let prevEncoder = '';
       let lastLimitedLogAt = 0;
       const sharpness = createSharpnessController(hostSessionStartedAt);
       let prevBytesSent = 0;
@@ -1557,7 +1588,7 @@
             const codec = r.codecId ? (stats as any).get(r.codecId) : null;
             const src = peerSession.stream?.getVideoTracks()[0]?.getSettings();
             // Average QP of the frames encoded this tick: how hard the bitrate squeezes the picture
-            // (VP8 0-127; WebRTC drops the resolution when it stays high, reported as limit=bandwidth)
+            // (VP8 0-127, H.264 0-51; WebRTC drops the resolution when it stays high, reported as limit=bandwidth)
             const framesEncoded = r.framesEncoded || 0;
             const qp =
               framesEncoded > prevFramesEncoded && r.qpSum !== undefined
@@ -1573,9 +1604,15 @@
                 : undefined;
             prevBytesSent = r.bytesSent || 0;
             prevBytesAt = now;
-            // VP8: the host picks the resolution from the frames the encoder drops (see SHARP_STEPS)
+            // The encoder in use, once per change: "MediaFoundationVideoEncodeAccelerator (...)" = on the GPU
+            const encoder = `${codec?.mimeType || '?'} ${r.encoderImplementation || '?'}`;
+            if (encoder !== prevEncoder) {
+              prevEncoder = encoder;
+              console.log(`[HostWebRTC] ${sessionId} video encoder: ${encoder}${r.powerEfficientEncoder ? ' (hardware)' : ''}`);
+            }
+            // VP8 / H.264: the host picks the resolution from the frames the encoder drops (see SHARP_STEPS)
             const sharpBefore = peerSession.sharpLevel ?? 0;
-            if (/vp8/i.test(codec?.mimeType || '')) {
+            if (/vp8|h264/i.test(codec?.mimeType || '')) {
               const level = sharpness.tick({ level: sharpBefore, encFps: r.framesPerSecond || 0, captureFps, now });
               if (level !== sharpBefore) {
                 console.log(
@@ -1586,7 +1623,7 @@
                 void tuneSenderEncoding(peerSession);
               }
             } else if (sharpBefore) {
-              peerSession.sharpLevel = 0; // codec changed away from VP8: WebRTC adapts that one itself
+              peerSession.sharpLevel = 0; // codec changed to VP9 / AV1: WebRTC adapts those itself
               void tuneSenderEncoding(peerSession);
             }
             // Logged right after connecting, whenever the encoder's limit changes, and every 10 s while it
@@ -1769,8 +1806,8 @@
       }
       peer.sharpLevel = 0;
       await tuneSenderEncoding(peer);
-      // A different codec (VP8 for ultimate) needs a new offer; the session keeps running meanwhile
-      if (QUALITY_PROFILES[previous].codecs[0] !== QUALITY_PROFILES[peer.quality].codecs[0]) {
+      // A different codec (VP8 for ultimate, H.264 on the GPU) needs a new offer; the session keeps running
+      if (firstCodecChoice(previous) !== firstCodecChoice(peer.quality)) {
         await renegotiateHostCodec(peer);
       }
     } else if (msg.type === 'game-mode') {

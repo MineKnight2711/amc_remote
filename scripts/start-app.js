@@ -4,6 +4,11 @@ const { execSync, spawn } = require('child_process');
 
 const rootDir = path.join(__dirname, '..');
 
+// Electron 42+ downloads its binary the first time it is asked for, not at `npm install`. The build
+// (copy-assets.js) normally fetched it already; if that failed, Electron's own downloader runs here,
+// before the admin task or the macOS bundle below use node_modules/electron/dist directly
+const electronBinary = require('electron');
+
 if (process.platform !== 'darwin') {
   // Windows "Chế độ Admin" (scripts/win-admin.ps1): start the elevated copy through its scheduled task.
   // Extra arguments (e.g. --multi-instance for testing) or SWIFTDESK_NO_ADMIN=1 skip it.
@@ -26,7 +31,6 @@ if (process.platform !== 'darwin') {
     }
   }
   // On Windows / Linux: launch Electron normally
-  const electronBinary = require('electron');
   const child = spawn(electronBinary, [rootDir, ...process.argv.slice(2)], {
     stdio: 'inherit',
   });
@@ -51,6 +55,17 @@ if (process.platform !== 'darwin') {
 
   fs.mkdirSync(macBuildDir, { recursive: true });
 
+  // After an Electron upgrade the bundle is built again from the new Electron.app (its framework is only
+  // copied on the first build). Bundles from before this check have no version file: rebuilt once.
+  const electronVersion = require(path.join(rootDir, 'node_modules', 'electron', 'package.json')).version;
+  const versionFile = path.join(resourcesDir, 'swiftdesk-electron-version');
+  const bundledVersion = fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '';
+  if (fs.existsSync(swiftDeskApp) && bundledVersion !== electronVersion) {
+    console.log(`[SwiftDesk macOS] Electron ${bundledVersion || '(cũ)'} -> ${electronVersion}: tạo lại SwiftDesk.app...`);
+    console.log('[SwiftDesk macOS] Nếu máy Mac này làm máy đích: có thể phải bật lại quyền Ghi màn hình / Trợ năng cho SwiftDesk.');
+    execSync(`rm -rf "${swiftDeskApp}"`);
+  }
+
   const isFirstBuild = !fs.existsSync(swiftDeskApp);
   if (isFirstBuild) {
     console.log('[SwiftDesk macOS] Creating standalone SwiftDesk.app bundle...');
@@ -60,6 +75,7 @@ if (process.platform !== 'darwin') {
     if (fs.existsSync(defaultAsar)) {
       fs.unlinkSync(defaultAsar);
     }
+    fs.writeFileSync(versionFile, electronVersion);
   }
 
   fs.mkdirSync(appBundleDir, { recursive: true });
