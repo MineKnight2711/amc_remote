@@ -32,6 +32,13 @@ export interface TrustedController {
   lastUsedAt: number;
 }
 
+// Viewer: SwiftDesk's own shortcuts while controlling another machine. Physical keys, modifiers first
+// ("Ctrl+Alt+KeyF"), so they work whatever the keyboard layout; '' = no shortcut.
+export interface ViewerHotkeys {
+  fullscreen: string;
+  gameMode: string;
+}
+
 export interface AppConfig {
   deviceId: string;
   deviceName: string;
@@ -58,6 +65,10 @@ export interface AppConfig {
   // Windows host: close EVKey / UniKey / OpenKey while a viewer plays in game mode (they held every
   // injected key ~1 s and froze the game), and start them again afterwards
   pauseImeInGame: boolean;
+  viewerHotkeys: ViewerHotkeys;
+  // Viewer in fullscreen: Esc goes to the remote only (a game's menu) instead of also leaving
+  // fullscreen and freeing the mouse; fullscreen is left with its shortcut, or by holding Esc ~2 s
+  escToRemote: boolean;
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
 }

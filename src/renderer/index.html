@@ -207,6 +207,23 @@
       </div>
 
       <div class="group">
+        <div class="group-title"><svg class="ic"><use href="#i-keyboard" /></svg>Phím tắt khi điều khiển</div>
+        <div class="switch-row hotkey-row" title="Bật / tắt toàn màn hình khi đang điều khiển máy khác. Bấm vào ô rồi nhấn tổ hợp mới">
+          <svg class="ic"><use href="#i-monitor" /></svg><span>Toàn màn hình</span>
+          <button class="hotkey-btn" data-hotkey="fullscreen"></button>
+        </div>
+        <div class="switch-row hotkey-row" title="Bật / tắt Chế độ game (khoá chuột để xoay camera) khi đang điều khiển máy Windows. Bấm vào ô rồi nhấn tổ hợp mới">
+          <svg class="ic"><use href="#i-gamepad" /></svg><span>Chế độ game</span>
+          <button class="hotkey-btn" data-hotkey="gameMode"></button>
+        </div>
+        <label class="switch-row" title="Khi toàn màn hình: Esc chỉ gửi cho máy đích (mở menu game, đóng hộp thoại), không thoát toàn màn hình hay nhả chuột của SwiftDesk nữa. Thoát toàn màn hình bằng phím tắt ở trên, nút trên thanh công cụ, hoặc giữ Esc khoảng 2 giây.">
+          <svg class="ic"><use href="#i-arrow" /></svg><span>Esc chỉ gửi cho máy đích</span>
+          <input type="checkbox" id="chk-esc-remote" class="switch" />
+        </label>
+        <div class="group-note">Bấm vào ô rồi nhấn tổ hợp mới · Delete để tắt · Esc để huỷ · <button id="btn-hotkeys-reset" class="note-link">Mặc định</button></div>
+      </div>
+
+      <div class="group">
         <div class="group-title">Máy này</div>
         <label class="field" title="Tên hiển thị trên máy khác">
           <svg class="ic dim"><use href="#i-monitor" /></svg>
@@ -297,7 +314,9 @@
         <summary><span class="acc-ic"><svg class="ic"><use href="#i-gamepad" /></svg></span>Chơi game</summary>
         <div class="acc-body"><ul>
           <li>Bấm nút <b>🎮</b> trên thanh công cụ: chuột được khoá vào màn hình để xoay camera. Chỉ có khi điều khiển <b>máy Windows</b> (Mac → Win, Win → Win); điều khiển máy Mac thì nút này ẩn.</li>
-          <li>Nhả chuột: <kbd>Esc</kbd> (Esc vẫn được gửi vào game) hoặc <kbd>Ctrl</kbd>+<kbd>Alt</kbd>. Bấm vào màn hình để khoá lại.</li>
+          <li>Bật / tắt nhanh: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> (Chế độ game), <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> (toàn màn hình). Đổi trong <b>Cài đặt → Phím tắt khi điều khiển</b>.</li>
+          <li>Nhả chuột: nhấn rồi thả <kbd>Ctrl</kbd>+<kbd>Alt</kbd>. Bấm vào màn hình để khoá lại.</li>
+          <li>Khi toàn màn hình, <kbd>Esc</kbd> chỉ gửi vào game (mở menu game), không thoát toàn màn hình. Thoát bằng phím tắt, nút trên thanh công cụ, hoặc giữ <kbd>Esc</kbd> khoảng 2 giây. Muốn Esc thoát như trước: tắt <b>Esc chỉ gửi cho máy đích</b> trong Cài đặt.</li>
           <li>Độ nhạy camera: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>−</kbd> ngay trong game.</li>
           <li>Mượt nhất: chọn <b>🚀 Ultimate</b>, để game ở <b>Borderless / Windowed</b> và giới hạn FPS của game (ví dụ 144) để GPU không chạy 99%. Mạng yếu thì chọn ⚖ Cân bằng.</li>
           <li>Game có anti-cheat cấp kernel (ví dụ Valorant) có thể bỏ qua chuột/phím từ xa.</li>
@@ -512,7 +531,7 @@
     <div id="viewer-stage" class="viewer-stage" tabindex="0">
       <video id="remote-video" class="remote-video" autoplay playsinline muted></video>
       <canvas id="remote-canvas" class="remote-video hidden"></canvas>
-      <div id="game-hint" class="game-hint">🎮 Bấm vào màn hình để điều khiển camera · <b>Esc</b> hoặc <b>Ctrl+Alt</b> để nhả chuột · <b>Ctrl+Shift+=/−</b> chỉnh độ nhạy</div>
+      <div id="game-hint" class="game-hint">🎮 Bấm vào màn hình để điều khiển camera · <b>Ctrl+Alt</b> để nhả chuột · <b>Ctrl+Shift+=/−</b> chỉnh độ nhạy</div>
       <div id="viewer-loading" class="viewer-loading">
         <div class="spinner"></div>
         <div id="viewer-loading-text">Đang kết nối tới thiết bị từ xa...</div>

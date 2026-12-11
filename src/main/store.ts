@@ -3,7 +3,17 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import { app } from 'electron';
-import { AppConfig, SavedDevice, TrustedController } from '../shared/types';
+import { AppConfig, SavedDevice, TrustedController, ViewerHotkeys } from '../shared/types';
+
+export const DEFAULT_VIEWER_HOTKEYS: ViewerHotkeys = { fullscreen: 'Ctrl+Alt+KeyF', gameMode: 'Ctrl+Alt+KeyG' };
+const HOTKEY_FORMAT = /^((Ctrl|Alt|Shift|Meta)\+)*[A-Za-z0-9]+$/;
+
+/** Stored / sent shortcuts, each one kept only if well-formed ('' = turned off). */
+export function sanitizeViewerHotkeys(raw: unknown, fallback: ViewerHotkeys = DEFAULT_VIEWER_HOTKEYS): ViewerHotkeys {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const pick = (v: unknown, def: string) => (typeof v === 'string' && (v === '' || HOTKEY_FORMAT.test(v)) ? v : def);
+  return { fullscreen: pick(src.fullscreen, fallback.fullscreen), gameMode: pick(src.gameMode, fallback.gameMode) };
+}
 
 export function hashPassword(password: string, salt: string): string {
   return crypto.pbkdf2Sync(password, salt, 10000, 32, 'sha256').toString('hex');
@@ -75,6 +85,8 @@ export class ConfigStore {
           syncDisplayToViewer: parsed.syncDisplayToViewer === true,
           adaptiveSmoothing: parsed.adaptiveSmoothing !== false,
           pauseImeInGame: parsed.pauseImeInGame !== false,
+          viewerHotkeys: sanitizeViewerHotkeys(parsed.viewerHotkeys),
+          escToRemote: parsed.escToRemote !== false,
           savedDevices: Array.isArray(parsed.savedDevices) ? parsed.savedDevices : [],
           trustedControllers: Array.isArray(parsed.trustedControllers) ? parsed.trustedControllers : [],
         };
@@ -105,6 +117,8 @@ export class ConfigStore {
       syncDisplayToViewer: false,
       adaptiveSmoothing: true,
       pauseImeInGame: true,
+      viewerHotkeys: { ...DEFAULT_VIEWER_HOTKEYS },
+      escToRemote: true,
       savedDevices: [],
       trustedControllers: [],
     };

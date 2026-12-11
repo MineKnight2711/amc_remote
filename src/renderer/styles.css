@@ -2718,3 +2718,46 @@ body.drawer-open .drawer-scrim {
   right: 0;
   border-radius: 6px 0 0 6px;
 }
+
+/* Settings: SwiftDesk's shortcuts while controlling */
+.hotkey-row {
+  cursor: default;
+}
+
+.hotkey-btn {
+  min-width: 112px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--well);
+  border: 1px solid var(--well-border);
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.hotkey-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.hotkey-btn.off {
+  color: var(--text-faint);
+}
+
+.hotkey-btn.recording {
+  color: #fff;
+  border-color: transparent;
+  background: var(--accent-grad);
+}
+
+.note-link {
+  color: var(--accent-blue);
+  font-size: inherit;
+  padding: 0;
+}
+
+.note-link:hover {
+  text-decoration: underline;
+}

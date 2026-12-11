@@ -15,7 +15,7 @@ import {
   MessageChannelMain,
   UtilityProcess,
 } from 'electron';
-import { ConfigStore, generateRandomPassword } from './store';
+import { ConfigStore, generateRandomPassword, sanitizeViewerHotkeys } from './store';
 import { AutoStartManager } from './autostart';
 import { getLocalNetworkInterfaces, probeRemoteHost } from './network';
 import { InputController } from './input-controller';
@@ -25,7 +25,7 @@ import { UpnpPortMapper } from './upnp';
 import { KeyboardCapture } from './keyboard-capture';
 import { HostClipboardWatcher, clipboardChangeToken } from './clipboard-watch';
 import { initFileLogger, writeLine } from './logger';
-import { QualityPreset, RemoteInputEvent, SavedDevice } from '../shared/types';
+import { QualityPreset, RemoteInputEvent, SavedDevice, ViewerHotkeys } from '../shared/types';
 import { setProcessPowerThrottling } from './win-power';
 import { MacVirtualDisplay, parseViewerDisplay } from './mac-virtual-display';
 import { ImePauser, KEY_HOOK_IMES } from './ime-pause';
@@ -449,6 +449,14 @@ function registerIpcHandlers(): void {
     inputController.handleEvent(inputEvent, store.get().allowClipboardSync);
   });
 
+  // A viewer shortcut caught by the Windows key hook reaches the page over IPC, without the user gesture
+  // fullscreen and pointer lock need: run the page's pending action again as one
+  ipcMain.on('viewer:run-with-gesture', (event) => {
+    event.sender
+      .executeJavaScript('window.__swiftdeskGestureAction && window.__swiftdeskGestureAction()', true)
+      .catch(() => {});
+  });
+
   ipcMain.on('host:game-mode-active', (_event, active: boolean) => {
     if (hostGameModeActive === !!active) return;
     hostGameModeActive = !!active;
@@ -576,8 +584,13 @@ function registerIpcHandlers(): void {
     syncDisplayToViewer?: boolean;
     adaptiveSmoothing?: boolean;
     pauseImeInGame?: boolean;
+    viewerHotkeys?: ViewerHotkeys;
+    escToRemote?: boolean;
   }) => {
     const current = store.get();
+    if (partial.viewerHotkeys !== undefined) {
+      partial.viewerHotkeys = sanitizeViewerHotkeys(partial.viewerHotkeys, current.viewerHotkeys);
+    }
     const portChanged = partial.listenPort !== undefined && partial.listenPort !== current.listenPort;
     const autoStartChanged = partial.autoStart !== undefined && partial.autoStart !== current.autoStart;
 

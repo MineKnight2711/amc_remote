@@ -86,6 +86,8 @@ const api = {
     }
     return ipcRenderer.invoke('host:input-event-acked', ev);
   },
+  // Viewer: run window.__swiftdeskGestureAction as a user gesture (a shortcut from the Windows key hook)
+  runWithUserGesture: () => ipcRenderer.send('viewer:run-with-gesture'),
   // Host: whether any connected viewer is in game mode (the main process pauses EVKey & co. meanwhile)
   setHostGameMode: (active: boolean) => ipcRenderer.send('host:game-mode-active', active),
   releaseHostInputs: () => {

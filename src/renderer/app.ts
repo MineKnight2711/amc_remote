@@ -54,6 +54,8 @@
     syncDisplayToViewer?: boolean;
     adaptiveSmoothing?: boolean;
     pauseImeInGame?: boolean;
+    viewerHotkeys?: { fullscreen: string; gameMode: string };
+    escToRemote?: boolean;
     mapCtrlToCmd: boolean;
     viewerResolution: string;
     viewerCursor: 'dot' | 'arrow' | 'none';
@@ -468,6 +470,9 @@
   const elChkSyncDisplay = document.getElementById('chk-sync-display') as HTMLInputElement;
   const elChkSmoothing = document.getElementById('chk-smoothing') as HTMLInputElement;
   const elRowPauseIme = document.getElementById('row-pause-ime')!;
+  const elChkEscRemote = document.getElementById('chk-esc-remote') as HTMLInputElement;
+  const elHotkeyBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-hotkey]'));
+  const elBtnHotkeysReset = document.getElementById('btn-hotkeys-reset')!;
   const elChkPauseIme = document.getElementById('chk-pause-ime') as HTMLInputElement;
   const elInputDeviceName = document.getElementById('input-device-name') as HTMLInputElement;
   const elInputListenPort = document.getElementById('input-listen-port') as HTMLInputElement;
@@ -601,6 +606,7 @@
     elChkSmoothing.checked = currentConfig.adaptiveSmoothing !== false;
     elRowPauseIme.classList.toggle('hidden', currentPlatform !== 'win32');
     elChkPauseIme.checked = currentConfig.pauseImeInGame !== false;
+    renderHotkeys();
     elInputDeviceName.value = currentConfig.deviceName;
     elInputListenPort.value = String(currentConfig.listenPort);
     elRemoteQualitySelect.value = currentConfig.defaultQuality || 'ultra';
@@ -2907,16 +2913,282 @@
     if (!available && gameMode) setGameMode(false);
   }
 
-  elBtnViewerGame.addEventListener('click', () => {
-    if (!gameModeAvailable()) return;
+  /** The 🎮 button and its shortcut. Needs a user gesture (click / key): pointer lock asks for one. */
+  function toggleGameModeByUser(): void {
+    if (!gameModeAvailable()) {
+      showToast('Chế độ game chỉ dùng khi điều khiển máy Windows', 'info');
+      return;
+    }
     setGameMode(!gameMode);
     if (gameMode) {
-      showToast('Chế độ game: chuột được khoá vào màn hình để xoay camera. Esc hoặc Ctrl+Alt để nhả chuột.', 'info', 6000);
-      void lockGamePointer(); // this click is the user gesture pointer lock needs
+      showToast(`Chế độ game: chuột được khoá vào màn hình để xoay camera. ${gameModeExitHint()}.`, 'info', 6000);
+      elViewerStage.focus();
+      void lockGamePointer();
     } else {
       showToast('Đã tắt Chế độ game', 'info');
       elViewerStage.focus();
     }
+  }
+
+  elBtnViewerGame.addEventListener('click', toggleGameModeByUser);
+
+  function gameModeExitHint(): string {
+    const ctrlAlt = currentPlatform === 'darwin' ? '⌃⌥ (Control+Option)' : 'Ctrl+Alt';
+    const esc = escGoesToRemote() ? '' : 'Esc hoặc ';
+    const off = hotkeyFor('gameMode');
+    return `${esc}${ctrlAlt} để nhả chuột${off ? `, ${formatHotkey(off)} để tắt Chế độ game` : ''}`;
+  }
+
+  // --- SwiftDesk's own shortcuts while controlling (Cài đặt → Phím tắt khi điều khiển) ---
+  // Physical keys, modifiers first ("Ctrl+Alt+KeyF", as stored); '' = no shortcut. The keys of a shortcut
+  // never reach the remote, the modifiers before them do (like Ctrl+Shift+= for the camera speed).
+  type HotkeyAction = 'fullscreen' | 'gameMode';
+  const HOTKEY_ACTIONS: readonly HotkeyAction[] = ['fullscreen', 'gameMode'];
+  const HOTKEY_DEFAULTS: Record<HotkeyAction, string> = { fullscreen: 'Ctrl+Alt+KeyF', gameMode: 'Ctrl+Alt+KeyG' };
+  const HOTKEY_LABEL: Record<HotkeyAction, string> = { fullscreen: 'Toàn màn hình', gameMode: 'Chế độ game' };
+  // Ctrl+Shift+= / - change the camera speed in game mode
+  const RESERVED_HOTKEYS = new Set(['Ctrl+Shift+Equal', 'Ctrl+Shift+Minus', 'Ctrl+Shift+NumpadAdd', 'Ctrl+Shift+NumpadSubtract']);
+  const HOTKEY_KEY_LABELS: Record<string, string> = {
+    Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Space: 'Space', Enter: 'Enter',
+    Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End',
+    PageUp: 'PageUp', PageDown: 'PageDown', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    PrintScreen: 'PrtSc', ScrollLock: 'ScrollLock', Pause: 'Pause', NumpadAdd: 'Num+', NumpadSubtract: 'Num-',
+    NumpadMultiply: 'Num*', NumpadDivide: 'Num/', NumpadEnter: 'NumEnter', NumpadDecimal: 'Num.',
+  };
+  interface HotkeyMods {
+    ctrl: boolean;
+    alt: boolean;
+    shift: boolean;
+    meta: boolean;
+  }
+  const hotkeyKeysDown = new Set<string>(); // keys that ran a shortcut: their repeats / keyup stay here
+  let recordingHotkey: { btn: HTMLButtonElement; action: HotkeyAction } | null = null;
+
+  function hotkeyString(code: string, m: HotkeyMods): string {
+    return [m.ctrl && 'Ctrl', m.alt && 'Alt', m.shift && 'Shift', m.meta && 'Meta', code].filter(Boolean).join('+');
+  }
+
+  function hotkeyFor(action: HotkeyAction): string {
+    const v = currentConfig?.viewerHotkeys?.[action];
+    return typeof v === 'string' ? v : HOTKEY_DEFAULTS[action];
+  }
+
+  function hotkeyActionFor(code: string, m: HotkeyMods): HotkeyAction | null {
+    if (!code || MODIFIER_KEY_CODES.has(code) || recordingHotkey) return null;
+    const pressed = hotkeyString(code, m);
+    return HOTKEY_ACTIONS.find((a) => hotkeyFor(a) === pressed) ?? null;
+  }
+
+  function formatHotkey(hk: string): string {
+    if (!hk) return 'Không dùng';
+    const parts = hk.split('+');
+    const code = parts.pop() || '';
+    const key = /^Key[A-Z]$/.test(code)
+      ? code.slice(3)
+      : /^Digit\d$/.test(code)
+        ? code.slice(5)
+        : /^Numpad\d$/.test(code)
+          ? `Num${code.slice(6)}`
+          : HOTKEY_KEY_LABELS[code] ?? code;
+    if (currentPlatform === 'darwin') {
+      const sym: Record<string, string> = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' };
+      return parts.map((p) => sym[p] ?? p).join('') + key;
+    }
+    return [...parts.map((p) => (p === 'Meta' ? 'Win' : p)), key].join('+');
+  }
+
+  /** Why a key combination can't be a shortcut ('' = it can). */
+  function hotkeyProblem(code: string, m: HotkeyMods): string {
+    if (code === 'Escape') return 'Esc để dành cho máy đích';
+    if (!(m.ctrl || m.alt || m.meta) && !/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) {
+      return `Cần kèm ${currentPlatform === 'darwin' ? '⌃, ⌥ hoặc ⌘' : 'Ctrl hoặc Alt'} (hoặc dùng một phím F1–F12), để không trùng phím trong game`;
+    }
+    if (RESERVED_HOTKEYS.has(hotkeyString(code, m))) return 'Tổ hợp này dùng để đổi độ nhạy chuột trong Chế độ game';
+    return '';
+  }
+
+  // A shortcut caught by the Windows key hook (onCapturedKey) arrives over IPC, without the user
+  // gesture that fullscreen and pointer lock need: main runs it again as one (executeJavaScript)
+  let gestureAction: (() => void) | null = null;
+  (window as any).__swiftdeskGestureAction = () => {
+    const run = gestureAction;
+    gestureAction = null;
+    run?.();
+  };
+
+  function runHotkey(action: HotkeyAction, fromKeyHook: boolean): void {
+    const run = action === 'fullscreen' ? toggleViewerFullscreen : toggleGameModeByUser;
+    if (!fromKeyHook) {
+      run();
+      return;
+    }
+    gestureAction = run;
+    swiftdesk.runWithUserGesture();
+  }
+
+  // Ctrl+Alt pressed and let go with no other key gives the mouse back in game mode (like VMware). On
+  // release rather than press, so a shortcut starting with Ctrl+Alt (Ctrl+Alt+G) doesn't free it first.
+  let ctrlAltArmed = false;
+  function noteKeyDownForCtrlAlt(code: string, ctrl: boolean, alt: boolean): void {
+    if (!MODIFIER_KEY_CODES.has(code)) ctrlAltArmed = false;
+    else if (ctrl && alt && isGamePointerLocked()) ctrlAltArmed = true;
+  }
+  function noteKeyUpForCtrlAlt(code: string): void {
+    if (!ctrlAltArmed || !/^(Control|Alt)(Left|Right)$/.test(code)) return;
+    ctrlAltArmed = false;
+    releaseGamePointer();
+  }
+
+  function escGoesToRemote(): boolean {
+    return currentConfig?.escToRemote !== false;
+  }
+
+  /**
+   * Fullscreen with "Esc chỉ gửi cho máy đích": Chromium leaves fullscreen and frees the mouse on Esc,
+   * before the page sees it. Locking that one key (Keyboard Lock) hands Esc to the page instead, so it
+   * opens the game's menu; holding it ~2 s still leaves fullscreen. Only works while fullscreen.
+   */
+  function syncEscKeyLock(): void {
+    const kb = (navigator as any).keyboard;
+    if (!kb?.lock) return;
+    if (isViewerFullscreen() && escGoesToRemote()) {
+      kb.lock(['Escape']).catch((err: unknown) => console.warn('[Viewer] Esc lock refused:', err));
+    } else {
+      kb.unlock();
+    }
+  }
+
+  function renderHotkeys(): void {
+    for (const btn of elHotkeyBtns) {
+      if (recordingHotkey?.btn === btn) continue;
+      const hk = hotkeyFor(btn.dataset.hotkey as HotkeyAction);
+      btn.textContent = formatHotkey(hk);
+      btn.classList.toggle('off', !hk);
+    }
+    elChkEscRemote.checked = escGoesToRemote();
+    const fs = hotkeyFor('fullscreen');
+    const gm = hotkeyFor('gameMode');
+    elBtnViewerFullscreen.title =
+      `Toàn màn hình${fs ? ` (${formatHotkey(fs)})` : ''}: thanh công cụ tự ẩn, đưa chuột ra mép màn hình để hiện lại`;
+    elBtnViewerGame.title =
+      `Chế độ chơi game${gm ? ` (${formatHotkey(gm)})` : ''}: khoá chuột vào màn hình để xoay camera trong game. ${gameModeExitHint()}`;
+    // Shown over the picture while game mode waits for a click
+    const hint = document.getElementById('game-hint');
+    if (hint) {
+      const parts: Array<[string, string]> = [
+        ['', '🎮 Bấm vào màn hình để điều khiển camera'],
+        [currentPlatform === 'darwin' ? '⌃⌥' : 'Ctrl+Alt', 'để nhả chuột'],
+        ...(gm ? ([[formatHotkey(gm), 'tắt Chế độ game']] as Array<[string, string]>) : []),
+        ['Ctrl+Shift+=/−', 'chỉnh độ nhạy'],
+      ];
+      hint.replaceChildren();
+      parts.forEach(([keys, text], i) => {
+        if (i) hint.append(' · ');
+        if (keys) {
+          const b = document.createElement('b');
+          b.textContent = keys;
+          hint.append(b, ` ${text}`);
+        } else {
+          hint.append(text);
+        }
+      });
+    }
+  }
+
+  function stopHotkeyRecording(): void {
+    if (!recordingHotkey) return;
+    recordingHotkey.btn.classList.remove('recording');
+    recordingHotkey = null;
+    renderHotkeys();
+  }
+
+  async function saveHotkeys(next: Record<HotkeyAction, string>): Promise<void> {
+    const res = await swiftdesk.updateSettings({ viewerHotkeys: next });
+    if (res.config) currentConfig = res.config;
+    renderHotkeys();
+  }
+
+  function saveHotkey(action: HotkeyAction, hk: string): void {
+    const next = { fullscreen: hotkeyFor('fullscreen'), gameMode: hotkeyFor('gameMode'), [action]: hk };
+    stopHotkeyRecording();
+    void saveHotkeys(next);
+    showToast(hk ? `${HOTKEY_LABEL[action]}: ${formatHotkey(hk)}` : `${HOTKEY_LABEL[action]}: không dùng phím tắt`, 'success');
+  }
+
+  for (const btn of elHotkeyBtns) {
+    btn.addEventListener('click', () => {
+      const wasThis = recordingHotkey?.btn === btn;
+      stopHotkeyRecording();
+      if (wasThis) return;
+      recordingHotkey = { btn, action: btn.dataset.hotkey as HotkeyAction };
+      btn.classList.add('recording');
+      btn.textContent = 'Nhấn tổ hợp…';
+    });
+    btn.addEventListener('blur', () => {
+      if (recordingHotkey?.btn === btn) stopHotkeyRecording();
+    });
+  }
+
+  // Recording a shortcut: ahead of every other key handler (the drawer's Esc, the viewer)
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!recordingHotkey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const m: HotkeyMods = { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey };
+      const bare = !m.ctrl && !m.alt && !m.meta && !m.shift;
+      if (e.code === 'Escape' && bare) {
+        stopHotkeyRecording();
+        return;
+      }
+      if ((e.code === 'Delete' || e.code === 'Backspace') && bare) {
+        saveHotkey(recordingHotkey.action, '');
+        return;
+      }
+      if (!e.code || MODIFIER_KEY_CODES.has(e.code)) {
+        recordingHotkey.btn.textContent = `${formatHotkey(hotkeyString('…', m))}`; // modifiers so far
+        return;
+      }
+      const problem = hotkeyProblem(e.code, m);
+      if (problem) {
+        showToast(problem, 'error');
+        return;
+      }
+      const hk = hotkeyString(e.code, m);
+      const other = HOTKEY_ACTIONS.find((a) => a !== recordingHotkey!.action && hotkeyFor(a) === hk);
+      if (other) {
+        showToast(`${formatHotkey(hk)} đang dùng cho ${HOTKEY_LABEL[other]}`, 'error');
+        return;
+      }
+      saveHotkey(recordingHotkey.action, hk);
+    },
+    true
+  );
+
+  elBtnHotkeysReset.addEventListener('click', () => {
+    stopHotkeyRecording();
+    void saveHotkeys({ ...HOTKEY_DEFAULTS });
+    showToast(`Phím tắt mặc định: ${formatHotkey(HOTKEY_DEFAULTS.fullscreen)} toàn màn hình, ${formatHotkey(HOTKEY_DEFAULTS.gameMode)} Chế độ game`, 'success');
+  });
+
+  elChkEscRemote.addEventListener('change', async () => {
+    const res = await swiftdesk.updateSettings({ escToRemote: elChkEscRemote.checked });
+    if (res.config) currentConfig = res.config;
+    syncEscKeyLock();
+    renderHotkeys();
+  });
+
+  // Focus off the picture (a toolbar button was clicked): the shortcuts still work. Keys on the
+  // picture itself are handled (and stopped) by its own handler below.
+  document.addEventListener('keydown', (e) => {
+    if (elViewerOverlay.classList.contains('hidden') || e.repeat) return;
+    if ((e.target as Element | null)?.closest?.('input, textarea, select')) return;
+    const action = hotkeyActionFor(e.code, { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey });
+    if (!action) return;
+    e.preventDefault();
+    runHotkey(action, false);
   });
 
   async function setGameSensitivity(value: number): Promise<void> {
@@ -3110,6 +3382,15 @@
     }
     e.preventDefault();
     if (code === 'Escape') lastEscapeKeydownAt = performance.now();
+    noteKeyDownForCtrlAlt(code, e.ctrlKey, e.altKey);
+    if (e.repeat && hotkeyKeysDown.has(code)) return; // a held shortcut key repeating
+    hotkeyKeysDown.delete(code); // (its keyup went missing)
+    const hotkey = hotkeyActionFor(code, { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey });
+    if (hotkey) {
+      hotkeyKeysDown.add(code);
+      runHotkey(hotkey, false);
+      return;
+    }
     if (
       isGamePointerLocked() &&
       e.ctrlKey &&
@@ -3120,9 +3401,6 @@
       stepGameSensitivity(code === 'Equal' || code === 'NumpadAdd' ? 1 : -1);
       keysSentAsText.add(code); // reuse: its keyup must not reach the game either
       return;
-    }
-    if (isGamePointerLocked() && e.ctrlKey && e.altKey && MODIFIER_KEY_CODES.has(code)) {
-      releaseGamePointer(); // Ctrl+Alt: give the mouse back (like VMware); the keys still go through
     }
     // Game mode: a held key (W to walk) is one keydown and one keyup for the game. The ~30/s auto-repeats
     // were each injected again, and a key hook on the host (Vietnamese IME) can hold every one of them up.
@@ -3152,6 +3430,8 @@
     e.stopPropagation();
     const code = resolveDomCode(e);
     if (!code) return;
+    noteKeyUpForCtrlAlt(code);
+    if (hotkeyKeysDown.delete(code)) return; // it ran a shortcut
     if (keysSentAsText.delete(code)) return; // its keydown was typed as text
     sendRemoteKeyUp(code, e.keyCode, e.key);
   });
@@ -3168,28 +3448,40 @@
     if (elViewerOverlay.classList.contains('hidden')) return;
     if (!k.isDown) {
       capturedDown.delete(k.code);
+      noteKeyUpForCtrlAlt(k.code);
+      if (hotkeyKeysDown.delete(k.code)) return;
       if (capturedSwallowed.delete(k.code)) return;
       sendRemoteKeyUp(k.code, k.keyCode, '');
       return;
     }
     const isRepeat = capturedDown.has(k.code); // the OS auto-repeats a held key as more keydowns
     capturedDown.add(k.code);
+    if (isRepeat && hotkeyKeysDown.has(k.code)) return; // a held shortcut key repeating
+    hotkeyKeysDown.delete(k.code);
     if (isRepeat && isGamePointerLocked() && !capturedSwallowed.has(k.code)) return; // see the DOM keydown path
+    const ctrl = capturedDown.has('ControlLeft') || capturedDown.has('ControlRight');
+    const alt = capturedDown.has('AltLeft') || capturedDown.has('AltRight');
+    const shift = capturedDown.has('ShiftLeft') || capturedDown.has('ShiftRight');
+    const meta = capturedDown.has('MetaLeft') || capturedDown.has('MetaRight');
+    noteKeyDownForCtrlAlt(k.code, ctrl, alt);
+    const hotkey = hotkeyActionFor(k.code, { ctrl, alt, shift, meta });
+    if (hotkey) {
+      hotkeyKeysDown.add(k.code);
+      runHotkey(hotkey, true);
+      return;
+    }
     if (isGamePointerLocked()) {
-      const ctrl = capturedDown.has('ControlLeft') || capturedDown.has('ControlRight');
-      const alt = capturedDown.has('AltLeft') || capturedDown.has('AltRight');
-      const shift = capturedDown.has('ShiftLeft') || capturedDown.has('ShiftRight');
       const sensitivityKey = k.code === 'Equal' || k.code === 'NumpadAdd' || k.code === 'Minus' || k.code === 'NumpadSubtract';
       if (ctrl && shift && !alt && sensitivityKey) {
         stepGameSensitivity(k.code === 'Equal' || k.code === 'NumpadAdd' ? 1 : -1);
         capturedSwallowed.add(k.code);
         return;
       }
-      // Esc: like the browser's own pointer-lock exit, and the game still gets the Esc (sent below).
-      // Ctrl+Alt: give the mouse back (like VMware); the keys still go through.
-      if (k.code === 'Escape' || (ctrl && alt && MODIFIER_KEY_CODES.has(k.code))) {
-        if (k.code === 'Escape') lastEscapeKeydownAt = performance.now();
-        releaseGamePointer();
+      // Esc goes to the game (sent below); unless "Esc chỉ gửi cho máy đích" is off, it also frees the
+      // mouse, like the browser's own pointer-lock exit. (Ctrl+Alt frees it too: noteKeyUpForCtrlAlt.)
+      if (k.code === 'Escape') {
+        lastEscapeKeydownAt = performance.now();
+        if (!escGoesToRemote()) releaseGamePointer();
       }
     }
     sendRemoteKeyDown(k.code, k.keyCode, '');
@@ -3197,6 +3489,8 @@
   swiftdesk.onCaptureReleased(() => {
     capturedDown.clear();
     capturedSwallowed.clear();
+    hotkeyKeysDown.clear();
+    ctrlAltArmed = false;
     releaseHeldRemoteInputs(); // window lost focus: don't leave any key down on the remote
   });
 
@@ -3469,6 +3763,8 @@
 
   /** Release every key / mouse button still held remotely (focus lost, window hidden, disconnect). */
   function releaseHeldRemoteInputs(): void {
+    hotkeyKeysDown.clear();
+    ctrlAltArmed = false;
     for (const [code, k] of pressedKeys) {
       sendRemoteInput({
         type: 'keyup',
@@ -3640,13 +3936,18 @@
     elViewerStage.focus();
   });
 
-  elBtnViewerFullscreen.addEventListener('click', () => {
+  function toggleViewerFullscreen(): void {
     if (!document.fullscreenElement) {
-      elViewerOverlay.requestFullscreen().catch(() => {});
+      // Esc locked first, so it's already the remote's on the first frame of fullscreen (see syncEscKeyLock)
+      const kb = (navigator as any).keyboard;
+      if (escGoesToRemote() && kb?.lock) kb.lock(['Escape']).catch(() => {});
+      elViewerOverlay.requestFullscreen().catch(() => syncEscKeyLock()); // refused: not fullscreen, unlock
     } else {
       document.exitFullscreen().catch(() => {});
     }
-  });
+  }
+
+  elBtnViewerFullscreen.addEventListener('click', toggleViewerFullscreen);
 
   // --- Pixel-exact picture ---
   // When the stream already matches the viewing area (always the case with "Vừa khung xem"), it is
@@ -3780,6 +4081,7 @@
   document.addEventListener('fullscreenchange', () => {
     const fullscreen = isViewerFullscreen();
     elViewerOverlay.classList.toggle('is-fullscreen', fullscreen);
+    syncEscKeyLock();
     if (fullscreen) {
       // Show where the toolbar went, then tuck it away
       revealToolbar();
@@ -3787,10 +4089,16 @@
       if (!fullscreenHintShown) {
         fullscreenHintShown = true;
         const edge = DOCK_EDGE_NAME[toolbarDock()];
-        showToast(`Toàn màn hình: đưa chuột sát mép ${edge} để hiện thanh công cụ`, 'info');
+        const exitKey = hotkeyFor('fullscreen');
+        const escNote = escGoesToRemote()
+          ? `. Esc gửi cho máy đích; thoát toàn màn hình: ${exitKey ? `${formatHotkey(exitKey)} hoặc ` : ''}giữ Esc 2 giây`
+          : '';
+        showToast(`Toàn màn hình: đưa chuột sát mép ${edge} để hiện thanh công cụ${escNote}`, 'info', escNote ? 7000 : undefined);
       }
     } else {
       elViewerOverlay.classList.remove('toolbar-revealed');
+      // Left by holding Esc: Chromium keeps that Esc's keyup, so the remote would see Esc held down
+      if (pressedKeys.has('Escape')) sendRemoteKeyUp('Escape', 27, 'Escape');
     }
     syncTitleBarHeight();
     elViewerStage.focus();
