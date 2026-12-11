@@ -421,6 +421,9 @@
    * Boosts WebRTC SDP video bitrate so Chromium immediately encodes at full sharpness
    * (12–25 Mbps start/max bitrate instead of WebRTC's default 300 kbps ramp-up).
    * The sender reads these from the REMOTE description, so only the host applies it to the answer.
+   * The sound's codec (Opus) gets them too: these limits are one setting for the whole connection, and
+   * each stream sets it from its own codec, so a sound stream without them reset it to WebRTC's
+   * defaults; the picture then started near 300 kbps and topped out around 5 Mbps (blurry 1080p).
    */
   function boostSdpVideoBitrate(sdp: string, quality: Quality): string {
     // A high floor forces congestion + packet loss on slower links, which collapses FPS
@@ -428,10 +431,10 @@
 
     const boost = `x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`;
     const lines = sdp.split('\r\n');
-    // Payload types of the real video codecs (not RTX / RED / FEC)
+    // Payload types of the real codecs (not RTX / RED / FEC / comfort noise)
     const codecPts = new Set<string>();
     for (const line of lines) {
-      const m = /^a=rtpmap:(\d+) (VP8|VP9|AV1|H264|H265)\//i.exec(line);
+      const m = /^a=rtpmap:(\d+) (VP8|VP9|AV1|H264|H265|opus)\//i.exec(line);
       if (m) codecPts.add(m[1]);
     }
     const hasFmtp = new Set<string>();
@@ -1103,10 +1106,12 @@
    * 95 and only went back below QP 29, which a game never reaches: the stream stayed blurry for good.
    * Here the picture stays full size unless the encoder really drops frames (it encodes fewer than 80% of
    * the captured ones for 4 s: what the viewer would see as stutter). Then it steps down one size, and
-   * tries full size again after 10 s without drops; a try that fails within 15 s doubles the wait
+   * tries the size above again after 10 s without drops; a try that fails within 15 s doubles the wait
    * (30 s -> 5 min), so a link that can't carry it isn't probed over and over.
+   * The first step is small (1080p -> 900p: 69% of the pixels, ~30% fewer bits): a game that overflows
+   * Ultimate's 40 Mbps at 1080p usually fits there, instead of dropping straight to a blurry 720p.
    */
-  const SHARP_STEPS = [1, 1.5, 2]; // full size -> 2/3 (1080p -> 720p) -> 1/2
+  const SHARP_STEPS = [1, 1.2, 1.5, 2]; // full size -> 1/1.2 (1080p -> 900p) -> 2/3 (720p) -> 1/2
   const SHARP_WARMUP_MS = 8000; // the first seconds of a session ramp up: not judged
   const SHARP_SETTLE_MS = 3000; // after a change (new size = keyframe burst)
   const SHARP_MIN_CAPTURE_FPS = 20; // a still screen captures few frames: nothing to judge
