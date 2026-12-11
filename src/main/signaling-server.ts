@@ -56,6 +56,10 @@ interface ClientSession {
   quality: QualityPreset;
   // Viewer-requested max stream resolution (null = native capture size)
   maxResolution: { width: number; height: number } | null;
+  // Viewer plays sound (it said so in client-webrtc-ready); an older one would show the sound track as
+  // its picture, so it gets none. audioOn: not muted on the viewer right now.
+  audioCapable?: boolean;
+  audioOn?: boolean;
   primarySourceId?: string;
   primaryDisplayId?: string;
   controllerId: string;
@@ -574,6 +578,8 @@ export class HostSignalingServer {
       quality: session.quality,
       maxResolution: session.maxResolution,
       transport: session.transport,
+      audio: session.audioCapable === true,
+      audioOn: session.audioOn !== false,
     });
   }
 
@@ -690,6 +696,8 @@ export class HostSignalingServer {
     }
 
     if (msg.type === 'client-webrtc-ready') {
+      session.audioCapable = msg.audio === true;
+      session.audioOn = msg.audioOn !== false;
       this.triggerHostWebRTCIfNeeded(session);
       return;
     }
@@ -721,6 +729,7 @@ export class HostSignalingServer {
       case 'switch-display':
       case 'change-quality':
       case 'game-mode':
+      case 'audio':
       case 'request-frame-relay':
       case 'frame-ack': {
         this.notifyRenderer('host:signal-from-client', {

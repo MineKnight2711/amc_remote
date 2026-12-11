@@ -54,8 +54,10 @@
     syncDisplayToViewer?: boolean;
     adaptiveSmoothing?: boolean;
     pauseImeInGame?: boolean;
-    viewerHotkeys?: { fullscreen: string; gameMode: string };
+    viewerHotkeys?: { fullscreen: string; gameMode: string; audio?: string };
     escToRemote?: boolean;
+    shareAudio?: boolean;
+    viewerAudio?: boolean;
     mapCtrlToCmd: boolean;
     viewerResolution: string;
     viewerCursor: 'dot' | 'arrow' | 'none';
@@ -109,6 +111,13 @@
     maxResolution: MaxResolution | null;
     gameMode?: boolean; // viewer is in game mode: favour frame rate and latency over sharpness
     sharpLevel?: number; // VP8: index into SHARP_STEPS, set by the sharpness controller (0 = full size)
+    // Sound (viewers that play it): this machine's sound track, its sender (null for an older viewer),
+    // whether the viewer has it on, and the state it was last told (see syncHostAudio)
+    audioTrack?: MediaStreamTrack | null;
+    audioSender?: RTCRtpSender | null;
+    audioCapturing?: boolean;
+    audioOn?: boolean;
+    audioState?: string;
   }
 
   interface MaxResolution {
@@ -441,6 +450,18 @@
       .join('\r\n');
   }
 
+  /**
+   * Sound in stereo at up to 128 kbps instead of WebRTC's voice default (mono, ~32 kbps). Applied to the
+   * viewer's answer: an endpoint's fmtp says how it wants to receive, and the host's encoder follows it.
+   */
+  function stereoOpusSdp(sdp: string): string {
+    const pt = /a=rtpmap:(\d+) opus\/48000\/2/i.exec(sdp)?.[1];
+    if (!pt) return sdp;
+    return sdp.replace(new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`), (line, params: string) =>
+      /stereo=1/.test(params) ? line : `a=fmtp:${pt} ${params};stereo=1;sprop-stereo=1;maxaveragebitrate=128000`
+    );
+  }
+
   // --- DOM Elements ---
   const elCloudStatusText = document.getElementById('cloud-status-text')!;
   const elOsBadgeText = document.getElementById('os-badge-text')!;
@@ -471,6 +492,10 @@
   const elChkSmoothing = document.getElementById('chk-smoothing') as HTMLInputElement;
   const elRowPauseIme = document.getElementById('row-pause-ime')!;
   const elChkEscRemote = document.getElementById('chk-esc-remote') as HTMLInputElement;
+  const elRowShareAudio = document.getElementById('row-share-audio')!;
+  const elChkShareAudio = document.getElementById('chk-share-audio') as HTMLInputElement;
+  const elRemoteAudio = document.getElementById('remote-audio') as HTMLAudioElement;
+  const elBtnViewerAudio = document.getElementById('btn-viewer-audio')!;
   const elHotkeyBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-hotkey]'));
   const elBtnHotkeysReset = document.getElementById('btn-hotkeys-reset')!;
   const elChkPauseIme = document.getElementById('chk-pause-ime') as HTMLInputElement;
@@ -606,6 +631,9 @@
     elChkSmoothing.checked = currentConfig.adaptiveSmoothing !== false;
     elRowPauseIme.classList.toggle('hidden', currentPlatform !== 'win32');
     elChkPauseIme.checked = currentConfig.pauseImeInGame !== false;
+    // Electron 33 captures a machine's sound on Windows only
+    elRowShareAudio.classList.toggle('hidden', currentPlatform !== 'win32');
+    elChkShareAudio.checked = currentConfig.shareAudio !== false;
     renderHotkeys();
     elInputDeviceName.value = currentConfig.deviceName;
     elInputListenPort.value = String(currentConfig.listenPort);
@@ -927,6 +955,78 @@
       applyContentHint(videoTrack, quality);
     }
     return stream;
+  }
+
+  /**
+   * Windows: this machine's sound (every app, as heard on its speakers), stereo 48 kHz and without the
+   * microphone clean-up (echo cancelling / noise / gain). Chromium captures desktop sound only together
+   * with a desktop picture (asked alone it never answers), so a 1 FPS thumbnail comes along and is
+   * stopped at once; the sound keeps running.
+   */
+  async function captureSystemAudio(sourceId: string): Promise<MediaStreamTrack | null> {
+    let timedOut = false;
+    const capture = navigator.mediaDevices.getUserMedia({
+      audio: { mandatory: { chromeMediaSource: 'desktop' } } as any,
+      video: {
+        mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxWidth: 160, maxHeight: 120, maxFrameRate: 1 },
+      } as any,
+    });
+    capture.then((s) => timedOut && s.getTracks().forEach((t) => t.stop())).catch(() => {});
+    const stream = await Promise.race([
+      capture,
+      new Promise<never>((_, reject) =>
+        window.setTimeout(() => {
+          timedOut = true;
+          reject(new Error('no answer in 8 s'));
+        }, 8000)
+      ),
+    ]);
+    stream.getVideoTracks().forEach((t) => t.stop());
+    return stream.getAudioTracks()[0] ?? null;
+  }
+
+  /** What the viewer is told about this machine's sound. 'pending' (still capturing) isn't said. */
+  function hostAudioState(peer: HostPeerSession): string {
+    if (currentPlatform !== 'win32') return 'unsupported';
+    if (currentConfig?.shareAudio === false) return 'off';
+    if (peer.audioCapturing) return 'pending';
+    return peer.audioTrack?.readyState === 'live' ? 'on' : 'failed';
+  }
+
+  /** Sends the sound when allowed here and wanted there (nothing at all otherwise), and tells the viewer. */
+  async function syncHostAudio(peer: HostPeerSession): Promise<void> {
+    if (!peer.audioSender) return; // an older viewer: it was offered no sound
+    const state = hostAudioState(peer);
+    const send = state === 'on' && peer.audioOn !== false ? peer.audioTrack ?? null : null;
+    if (peer.audioSender.track !== send) {
+      await peer.audioSender.replaceTrack(send).catch((err) => console.warn('[HostAudio] replaceTrack failed:', err));
+    }
+    if (state !== 'pending' && peer.audioState !== state) {
+      peer.audioState = state;
+      swiftdesk.sendSignalToClient(peer.sessionId, { type: 'audio-state', state });
+      console.log(`[HostAudio] ${peer.sessionId} ${state}${send ? '' : ' (not sending)'}`);
+    }
+  }
+
+  /** The sound device went away (headphones unplugged...): capture the new one. */
+  function watchHostAudioTrack(peer: HostPeerSession): void {
+    const track = peer.audioTrack;
+    if (!track) return;
+    track.addEventListener('ended', () => {
+      if (hostPeers.get(peer.sessionId) !== peer || peer.audioTrack !== track) return;
+      peer.audioCapturing = true;
+      window.setTimeout(async () => {
+        const next = await captureSystemAudio(peer.sourceId).catch(() => null);
+        peer.audioCapturing = false;
+        if (hostPeers.get(peer.sessionId) !== peer) {
+          next?.stop();
+          return;
+        }
+        peer.audioTrack = next;
+        watchHostAudioTrack(peer);
+        void syncHostAudio(peer);
+      }, 1000);
+    });
   }
 
   /**
@@ -1299,9 +1399,20 @@
     displayId: string;
     quality: Quality;
     maxResolution?: MaxResolution | null;
+    audio?: boolean; // the viewer plays sound
+    audioOn?: boolean; // ...and has it on
   }): Promise<void> {
     const { sessionId, sourceId, displayId, quality } = data;
     cleanupHostSession(sessionId);
+    // Sound for a viewer that plays it, captured alongside the picture (it takes a moment too)
+    let owner: HostPeerSession | null = null;
+    const audioCapture =
+      data.audio && currentPlatform === 'win32'
+        ? captureSystemAudio(sourceId).catch((err) => {
+            console.warn('[HostAudio] Could not capture this machine\'s sound:', err);
+            return null;
+          })
+        : Promise.resolve(null);
 
     try {
       const stream = await captureDisplayStream(sourceId, quality);
@@ -1335,6 +1446,10 @@
 
       const videoTrack = stream.getVideoTracks()[0];
       const videoSender = pc.addTrack(videoTrack, stream);
+      // Sound in a stream of its own: in the picture's stream the viewer would hold frames back for lip sync
+      const audioSender = data.audio
+        ? pc.addTransceiver('audio', { direction: 'sendonly', streams: [new MediaStream()] }).sender
+        : null;
 
       const peerSession: HostPeerSession = {
         sessionId,
@@ -1359,13 +1474,19 @@
         lastPointerSeq: 0,
         statsTimer: null,
         maxResolution: data.maxResolution || null,
+        audioSender,
+        audioTrack: null,
+        audioCapturing: !!audioSender && currentPlatform === 'win32',
+        audioOn: data.audioOn !== false,
       };
+      owner = peerSession;
       const pending = pendingHostSettings.get(sessionId);
       if (pending) {
         pendingHostSettings.delete(sessionId);
         if (pending.maxResolution !== undefined) peerSession.maxResolution = pending.maxResolution;
         if (pending.quality) peerSession.quality = pending.quality;
         if (pending.gameMode !== undefined) peerSession.gameMode = pending.gameMode;
+        if (pending.audioOn !== undefined) peerSession.audioOn = pending.audioOn;
         if (pending.quality && captureKey(pending.quality) !== captureKey(quality)) {
           await replaceHostCapture(peerSession, sourceId); // e.g. 120 FPS asked for while capture started
         }
@@ -1376,6 +1497,17 @@
       preferFastScreenCodec(pc, videoSender, peerSession.quality);
       hostPeers.set(sessionId, peerSession);
       if (peerSession.gameMode) reportHostGameMode(); // game mode asked for before the session was set up
+      void syncHostAudio(peerSession); // a Mac / "off" says so now; the capture below says the rest
+      void audioCapture.then((track) => {
+        if (!owner || hostPeers.get(sessionId) !== owner) {
+          track?.stop();
+          return;
+        }
+        owner.audioTrack = track;
+        owner.audioCapturing = false;
+        watchHostAudioTrack(owner);
+        void syncHostAudio(owner);
+      });
       await tuneSenderEncoding(peerSession);
 
       // Share encoder health with the viewer so it can tell CPU/bandwidth limits from network issues
@@ -1513,6 +1645,7 @@
       });
     } catch (err) {
       console.error('[HostWebRTC] Failed to start capture:', err);
+      if (!owner) void audioCapture.then((track) => track?.stop());
     }
   }
 
@@ -1554,7 +1687,10 @@
   // Viewer settings that arrive while the host session is still starting (screen capture takes a moment
   // before the peer exists) are kept and applied when it's created; dropping them streamed the full
   // native resolution although the viewer had asked for less.
-  const pendingHostSettings = new Map<string, { maxResolution?: MaxResolution | null; quality?: Quality; gameMode?: boolean }>();
+  const pendingHostSettings = new Map<
+    string,
+    { maxResolution?: MaxResolution | null; quality?: Quality; gameMode?: boolean; audioOn?: boolean }
+  >();
 
   async function handleHostSignalFromClient(msg: any): Promise<void> {
     const peer = hostPeers.get(msg.sessionId);
@@ -1563,6 +1699,7 @@
       if (msg.type === 'change-resolution') pending.maxResolution = msg.maxResolution || null;
       else if (msg.type === 'change-quality' && isQuality(msg.quality)) pending.quality = msg.quality;
       else if (msg.type === 'game-mode') pending.gameMode = !!msg.on;
+      else if (msg.type === 'audio') pending.audioOn = !!msg.on;
       else return;
       pendingHostSettings.set(msg.sessionId, pending);
       return;
@@ -1639,6 +1776,9 @@
       reportHostGameMode();
       await tuneSenderEncoding(peer);
       console.log(`[HostWebRTC] ${msg.sessionId} game mode ${peer.gameMode ? 'on' : 'off'}`);
+    } else if (msg.type === 'audio') {
+      peer.audioOn = !!msg.on; // the viewer's 🔊: nothing is sent while it's off
+      await syncHostAudio(peer);
     } else if (msg.type === 'change-resolution') {
       peer.maxResolution = msg.maxResolution || null;
       peer.relayLastDataUrl = '';
@@ -1659,6 +1799,7 @@
     if (peer.stream) {
       peer.stream.getTracks().forEach((t) => t.stop());
     }
+    peer.audioTrack?.stop();
     try {
       peer.pc.close();
     } catch {}
@@ -2010,6 +2151,8 @@
       hostInputStallAt = [];
       hostInputStallWarned = false;
       hostImePaused = '';
+      remoteAudioState = '';
+      renderAudioButton();
       window.setTimeout(() => syncClipboardToRemote(), 1500);
       elBtnConnectNow.disabled = false;
       elConnectStatusMsg.textContent = '';
@@ -2021,7 +2164,8 @@
       setupClientWebRTC();
       // Before client-webrtc-ready, so the host applies it from the very first frame
       sendResolutionToHost();
-      sendClientSignaling({ type: 'client-webrtc-ready' });
+      // audio: this viewer plays the host's sound (an older one would show it as the picture)
+      sendClientSignaling({ type: 'client-webrtc-ready', audio: true, audioOn: viewerAudioOn() });
 
       // Save device asynchronously in background
       const isCloud = clientTransport === 'cloud';
@@ -2073,7 +2217,8 @@
         }
         clientPendingIce = [];
 
-        await pc.setLocalDescription(await pc.createAnswer());
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription({ type: 'answer', sdp: stereoOpusSdp(answer.sdp || '') });
         sendClientSignaling({
           type: 'webrtc-answer',
           sdp: toPlainSdp(pc.localDescription),
@@ -2082,6 +2227,11 @@
         console.error('[ClientViewer] WebRTC offer/answer failed:', err);
         requestFrameRelayNow();
       }
+    } else if (msg.type === 'audio-state') {
+      const was = remoteAudioState;
+      remoteAudioState = String(msg.state || '');
+      renderAudioButton();
+      if (remoteAudioState === 'off' && was === 'on') showToast(audioUnavailableReason(), 'info');
     } else if (msg.type === 'webrtc-ice' && msg.candidate) {
       if (!clientPc || !clientRemoteDescSet) {
         clientPendingIce.push(msg.candidate);
@@ -2189,6 +2339,13 @@
         if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
         if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
         if (ev.track.kind === 'video') clientVideoReceiver = ev.receiver;
+      }
+      if (ev.track.kind === 'audio') {
+        // Its own stream (no lip sync holding the picture back), played by the hidden <audio>
+        elRemoteAudio.srcObject = ev.streams?.[0] ?? new MediaStream([ev.track]);
+        renderAudioButton();
+        elRemoteAudio.play().catch(() => {});
+        return;
       }
 
       if (ev.streams && ev.streams[0]) {
@@ -2505,6 +2662,8 @@
       );
     }
     elRemoteVideo.srcObject = null;
+    elRemoteAudio.srcObject = null;
+    remoteAudioState = '';
     elViewerOverlay.classList.add('hidden');
     setGameMode(false);
     pushCaptureState(); // overlay closed: stop capturing
@@ -2939,13 +3098,86 @@
     return `${esc}${ctrlAlt} để nhả chuột${off ? `, ${formatHotkey(off)} để tắt Chế độ game` : ''}`;
   }
 
+  // --- Sound from the remote machine (🔊 on the toolbar) ---
+  // remoteAudioState: what the host said about its sound ('on' | 'off' | 'unsupported' | 'failed';
+  // '' = nothing yet, e.g. an older SwiftDesk there)
+  let remoteAudioState = '';
+
+  function viewerAudioOn(): boolean {
+    return currentConfig?.viewerAudio !== false;
+  }
+
+  function audioUnavailableReason(): string {
+    switch (remoteAudioState) {
+      case 'off':
+        return 'Máy đích đang tắt "Gửi âm thanh máy này" trong Cài đặt';
+      case 'unsupported':
+        return 'Máy đích là Mac: SwiftDesk chưa lấy được âm thanh của macOS';
+      case 'failed':
+        return 'Máy đích không lấy được âm thanh (không có loa / thiết bị phát?)';
+      default:
+        return sessionEstablished
+          ? 'Máy đích chưa gửi âm thanh: cập nhật SwiftDesk trên máy đích'
+          : 'Âm thanh của máy đích';
+    }
+  }
+
+  function renderAudioButton(): void {
+    const on = viewerAudioOn();
+    elRemoteAudio.muted = !on;
+    elBtnViewerAudio.classList.toggle('muted', !on);
+    elBtnViewerAudio.classList.toggle('unavailable', remoteAudioState !== 'on');
+    const hk = hotkeyFor('audio');
+    const key = hk ? ` (${formatHotkey(hk)})` : '';
+    elBtnViewerAudio.title =
+      remoteAudioState === 'on'
+        ? `Âm thanh máy đích: đang ${on ? 'bật' : 'tắt'}${key}. Nhấn để ${on ? 'tắt' : 'bật'}`
+        : `${audioUnavailableReason()}${key}`;
+  }
+
+  function toggleViewerAudio(): void {
+    const next = !viewerAudioOn();
+    if (currentConfig) currentConfig.viewerAudio = next;
+    renderAudioButton();
+    void swiftdesk.updateSettings({ viewerAudio: next }).then((res: any) => {
+      if (res?.config) currentConfig = res.config;
+    });
+    // Off: the host stops sending it (no sound data while muted)
+    if (sessionEstablished) sendClientSignaling({ type: 'audio', on: next });
+    if (next) elRemoteAudio.play().catch(() => {});
+    showToast(
+      remoteAudioState === 'on' || !sessionEstablished
+        ? next
+          ? 'Đã bật âm thanh máy đích'
+          : 'Đã tắt âm thanh máy đích'
+        : `${next ? 'Bật' : 'Tắt'} âm thanh. ${audioUnavailableReason()}`,
+      'info',
+      1800
+    );
+  }
+
+  elBtnViewerAudio.addEventListener('click', () => {
+    toggleViewerAudio();
+    elViewerStage.focus();
+  });
+
+  elChkShareAudio.addEventListener('change', async () => {
+    const res = await swiftdesk.updateSettings({ shareAudio: elChkShareAudio.checked });
+    if (res.config) currentConfig = res.config;
+    for (const peer of hostPeers.values()) void syncHostAudio(peer); // applies to anyone connected now
+  });
+
   // --- SwiftDesk's own shortcuts while controlling (Cài đặt → Phím tắt khi điều khiển) ---
   // Physical keys, modifiers first ("Ctrl+Alt+KeyF", as stored); '' = no shortcut. The keys of a shortcut
   // never reach the remote, the modifiers before them do (like Ctrl+Shift+= for the camera speed).
-  type HotkeyAction = 'fullscreen' | 'gameMode';
-  const HOTKEY_ACTIONS: readonly HotkeyAction[] = ['fullscreen', 'gameMode'];
-  const HOTKEY_DEFAULTS: Record<HotkeyAction, string> = { fullscreen: 'Ctrl+Alt+KeyF', gameMode: 'Ctrl+Alt+KeyG' };
-  const HOTKEY_LABEL: Record<HotkeyAction, string> = { fullscreen: 'Toàn màn hình', gameMode: 'Chế độ game' };
+  type HotkeyAction = 'fullscreen' | 'gameMode' | 'audio';
+  const HOTKEY_ACTIONS: readonly HotkeyAction[] = ['fullscreen', 'gameMode', 'audio'];
+  const HOTKEY_DEFAULTS: Record<HotkeyAction, string> = {
+    fullscreen: 'Ctrl+Alt+KeyF',
+    gameMode: 'Ctrl+Alt+KeyG',
+    audio: 'Ctrl+Alt+KeyM',
+  };
+  const HOTKEY_LABEL: Record<HotkeyAction, string> = { fullscreen: 'Toàn màn hình', gameMode: 'Chế độ game', audio: 'Âm thanh' };
   // Ctrl+Shift+= / - change the camera speed in game mode
   const RESERVED_HOTKEYS = new Set(['Ctrl+Shift+Equal', 'Ctrl+Shift+Minus', 'Ctrl+Shift+NumpadAdd', 'Ctrl+Shift+NumpadSubtract']);
   const HOTKEY_KEY_LABELS: Record<string, string> = {
@@ -3018,7 +3250,7 @@
   };
 
   function runHotkey(action: HotkeyAction, fromKeyHook: boolean): void {
-    const run = action === 'fullscreen' ? toggleViewerFullscreen : toggleGameModeByUser;
+    const run = { fullscreen: toggleViewerFullscreen, gameMode: toggleGameModeByUser, audio: toggleViewerAudio }[action];
     if (!fromKeyHook) {
       run();
       return;
@@ -3067,6 +3299,7 @@
       btn.classList.toggle('off', !hk);
     }
     elChkEscRemote.checked = escGoesToRemote();
+    renderAudioButton();
     const fs = hotkeyFor('fullscreen');
     const gm = hotkeyFor('gameMode');
     elBtnViewerFullscreen.title =
@@ -3110,7 +3343,7 @@
   }
 
   function saveHotkey(action: HotkeyAction, hk: string): void {
-    const next = { fullscreen: hotkeyFor('fullscreen'), gameMode: hotkeyFor('gameMode'), [action]: hk };
+    const next = { fullscreen: hotkeyFor('fullscreen'), gameMode: hotkeyFor('gameMode'), audio: hotkeyFor('audio'), [action]: hk };
     stopHotkeyRecording();
     void saveHotkeys(next);
     showToast(hk ? `${HOTKEY_LABEL[action]}: ${formatHotkey(hk)}` : `${HOTKEY_LABEL[action]}: không dùng phím tắt`, 'success');
@@ -3170,7 +3403,11 @@
   elBtnHotkeysReset.addEventListener('click', () => {
     stopHotkeyRecording();
     void saveHotkeys({ ...HOTKEY_DEFAULTS });
-    showToast(`Phím tắt mặc định: ${formatHotkey(HOTKEY_DEFAULTS.fullscreen)} toàn màn hình, ${formatHotkey(HOTKEY_DEFAULTS.gameMode)} Chế độ game`, 'success');
+    showToast(
+      `Phím tắt mặc định: ${formatHotkey(HOTKEY_DEFAULTS.fullscreen)} toàn màn hình, ` +
+        `${formatHotkey(HOTKEY_DEFAULTS.gameMode)} Chế độ game, ${formatHotkey(HOTKEY_DEFAULTS.audio)} âm thanh`,
+      'success'
+    );
   });
 
   elChkEscRemote.addEventListener('change', async () => {

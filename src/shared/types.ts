@@ -37,6 +37,7 @@ export interface TrustedController {
 export interface ViewerHotkeys {
   fullscreen: string;
   gameMode: string;
+  audio: string;
 }
 
 export interface AppConfig {
@@ -69,6 +70,10 @@ export interface AppConfig {
   // Viewer in fullscreen: Esc goes to the remote only (a game's menu) instead of also leaving
   // fullscreen and freeing the mouse; fullscreen is left with its shortcut, or by holding Esc ~2 s
   escToRemote: boolean;
+  // Host (Windows): send this machine's sound to the viewer. Electron 33 can't capture a Mac's sound.
+  shareAudio: boolean;
+  // Viewer: play the remote machine's sound (the 🔊 button); off also asks the host to stop sending it
+  viewerAudio: boolean;
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
 }

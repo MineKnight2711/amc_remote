@@ -2761,3 +2761,17 @@ body.drawer-open .drawer-scrim {
 .note-link:hover {
   text-decoration: underline;
 }
+
+/* Toolbar: the remote's sound (🔊 / muted; dimmed while the host sends none) */
+.tb-icon-btn.muted .snd-on,
+.tb-icon-btn:not(.muted) .snd-off {
+  display: none;
+}
+
+.tb-icon-btn.unavailable {
+  opacity: 0.45;
+}
+
+#remote-audio {
+  display: none;
+}

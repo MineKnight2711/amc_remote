@@ -91,6 +91,14 @@ macOS chỉ chụp được màn hình nhanh bằng tần số quét của nó. 
 - Cần Xcode Command Line Tools (`xcode-select --install`): `npm run build`/`npm run start` tự build `native/mac-virtual-display` vào `dist/native/swiftdesk-vdisplay`. Log: dòng `[VirtualDisplay] Ready: ... @ 120.00 Hz` trong log SwiftDesk trên Mac; `HostHealth capture=` cho biết FPS chụp thật.
 - Dùng API ẩn `CGVirtualDisplay` của macOS (giống BetterDisplay/DeskPad). Tác giả BetterDisplay lưu ý màn hình ảo trên 60 Hz có thể không ổn định trên một số máy: nếu `capture=` vẫn ~60, tắt tuỳ chọn này.
 
+### Âm thanh
+
+- Máy đích **Windows** gửi âm thanh của máy (mọi ứng dụng, như nghe ở loa) sang máy điều khiển: stereo, Opus ~128 kbps, trễ thêm khoảng 50 ms. Loa của máy đích vẫn phát bình thường.
+- Nút **loa 🔊** trên thanh công cụ bật / tắt âm thanh (phím tắt **Ctrl+Alt+M**, Mac ⌃⌥M; đổi trong Cài đặt → Phím tắt khi điều khiển). Tắt là máy đích ngừng gửi hẳn, không tốn băng thông; lựa chọn được nhớ cho lần sau. Nút mờ đi khi máy đích không gửi âm thanh, rê chuột lên để xem lý do.
+- Máy đích tắt gửi âm thanh: ⚙ Cài đặt → **Gửi âm thanh máy này** (chỉ có trên Windows). Có hiệu lực ngay, cả khi đang kết nối.
+- **Máy đích Mac chưa có âm thanh:** Electron 33 (bản SwiftDesk đang dùng) chưa lấy được âm thanh hệ thống của macOS; Electron 39+ mới có (macOS 14.2+, cần quyền "System Audio Recording"). Cần cả hai máy cập nhật bản này; máy cũ thì không có âm thanh, hình vẫn chạy như trước.
+- Cách làm: Chromium chỉ quay âm thanh desktop kèm hình, nên máy đích mở thêm một luồng hình 160×120 @ 1 FPS rồi tắt ngay, giữ lại âm thanh. Âm thanh đi trong luồng riêng (không chung với hình), để máy điều khiển không giữ hình lại cho khớp tiếng — hình vẫn trễ thấp như cũ. Log máy đích: `[HostAudio] ... on`.
+
 ### Chơi game (điều khiển camera)
 
 - Bấm nút **tay cầm 🎮** trên toolbar để bật **Chế độ game**: chuột được khoá vào màn hình máy đích và gửi chuyển động tương đối, nên xoay camera trong game được (chế độ thường chỉ rê con trỏ).

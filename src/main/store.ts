@@ -5,14 +5,22 @@ import * as crypto from 'crypto';
 import { app } from 'electron';
 import { AppConfig, SavedDevice, TrustedController, ViewerHotkeys } from '../shared/types';
 
-export const DEFAULT_VIEWER_HOTKEYS: ViewerHotkeys = { fullscreen: 'Ctrl+Alt+KeyF', gameMode: 'Ctrl+Alt+KeyG' };
+export const DEFAULT_VIEWER_HOTKEYS: ViewerHotkeys = {
+  fullscreen: 'Ctrl+Alt+KeyF',
+  gameMode: 'Ctrl+Alt+KeyG',
+  audio: 'Ctrl+Alt+KeyM',
+};
 const HOTKEY_FORMAT = /^((Ctrl|Alt|Shift|Meta)\+)*[A-Za-z0-9]+$/;
 
 /** Stored / sent shortcuts, each one kept only if well-formed ('' = turned off). */
 export function sanitizeViewerHotkeys(raw: unknown, fallback: ViewerHotkeys = DEFAULT_VIEWER_HOTKEYS): ViewerHotkeys {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const pick = (v: unknown, def: string) => (typeof v === 'string' && (v === '' || HOTKEY_FORMAT.test(v)) ? v : def);
-  return { fullscreen: pick(src.fullscreen, fallback.fullscreen), gameMode: pick(src.gameMode, fallback.gameMode) };
+  return {
+    fullscreen: pick(src.fullscreen, fallback.fullscreen),
+    gameMode: pick(src.gameMode, fallback.gameMode),
+    audio: pick(src.audio, fallback.audio ?? DEFAULT_VIEWER_HOTKEYS.audio),
+  };
 }
 
 export function hashPassword(password: string, salt: string): string {
@@ -87,6 +95,8 @@ export class ConfigStore {
           pauseImeInGame: parsed.pauseImeInGame !== false,
           viewerHotkeys: sanitizeViewerHotkeys(parsed.viewerHotkeys),
           escToRemote: parsed.escToRemote !== false,
+          shareAudio: parsed.shareAudio !== false,
+          viewerAudio: parsed.viewerAudio !== false,
           savedDevices: Array.isArray(parsed.savedDevices) ? parsed.savedDevices : [],
           trustedControllers: Array.isArray(parsed.trustedControllers) ? parsed.trustedControllers : [],
         };
@@ -119,6 +129,8 @@ export class ConfigStore {
       pauseImeInGame: true,
       viewerHotkeys: { ...DEFAULT_VIEWER_HOTKEYS },
       escToRemote: true,
+      shareAudio: true,
+      viewerAudio: true,
       savedDevices: [],
       trustedControllers: [],
     };

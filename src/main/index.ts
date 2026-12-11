@@ -586,6 +586,8 @@ function registerIpcHandlers(): void {
     pauseImeInGame?: boolean;
     viewerHotkeys?: ViewerHotkeys;
     escToRemote?: boolean;
+    shareAudio?: boolean;
+    viewerAudio?: boolean;
   }) => {
     const current = store.get();
     if (partial.viewerHotkeys !== undefined) {
