@@ -28,6 +28,7 @@ import { initFileLogger, writeLine } from './logger';
 import { QualityPreset, RemoteInputEvent, SavedDevice } from '../shared/types';
 import { setProcessPowerThrottling } from './win-power';
 import { MacVirtualDisplay, parseViewerDisplay } from './mac-virtual-display';
+import { ImePauser, KEY_HOOK_IMES } from './ime-pause';
 
 // Set standalone App Name & Bundle ID for macOS TCC & Windows
 app.setName('SwiftDesk');
@@ -166,13 +167,8 @@ function inputServiceDiagnostics(): Promise<Record<string, unknown> | null> {
   });
 }
 
-// Vietnamese input methods that hook every key on the machine. EVKey in Vietnamese mode was seen
-// stalling each injected key for ~1.3 s (the game froze with it, 2026-12-09), so a stall report names it.
-const KEY_HOOK_TOOLS: Array<[RegExp, string]> = [
-  [/^evkey(64|32)?\.exe$/i, 'EVKey'],
-  [/^unikey(nt)?\.exe$/i, 'UniKey'],
-  [/^openkey(64|32)?\.exe$/i, 'OpenKey'],
-];
+// Vietnamese input methods that hook every key on the machine (KEY_HOOK_IMES). EVKey was seen stalling
+// each injected key for ~1.3 s (the game froze with it), so a stall report names it; see ime-pause.ts.
 let keyHookTools = '';
 let keyHookToolsCheckedAt = 0;
 let keyHookToolsChecking = false;
@@ -189,13 +185,55 @@ function runningKeyHookTools(): string {
       const names = new Set<string>();
       for (const line of String(stdout).split(/\r?\n/)) {
         const image = /^"([^"]+)"/.exec(line)?.[1];
-        const tool = image && KEY_HOOK_TOOLS.find(([re]) => re.test(image))?.[1];
+        const tool = image && KEY_HOOK_IMES.find(([re]) => re.test(image))?.[1];
         if (tool) names.add(tool);
       }
       keyHookTools = [...names].join('+');
     });
   }
   return keyHookTools;
+}
+
+// Windows host: input methods closed while a viewer plays in game mode (see ime-pause.ts)
+let imePauser: ImePauser | null = null;
+let hostGameModeActive = false; // some connected viewer is in game mode (reported by the host renderer)
+
+// Leaving game mode for a moment (Esc to the game's menu, then back) must not restart and close the
+// input method each time: it comes back once game mode has stayed off this long (or at disconnect)
+const IME_RESTORE_DELAY_MS = 15_000;
+let imeRestoreTimer: NodeJS.Timeout | null = null;
+
+/** Closes / brings back the host's input methods to match game mode, the setting and the sessions. */
+function refreshImePause(): void {
+  if (!imePauser) return;
+  const sessions = signalingServer?.getActiveSessions().length ?? 0;
+  const want = hostGameModeActive && store.get().pauseImeInGame !== false && sessions > 0;
+  const done = (names: string[]) => {
+    if (names.length) keyHookToolsCheckedAt = 0; // re-check what is running on the next diagnostics
+  };
+  if (want) {
+    if (imeRestoreTimer) clearTimeout(imeRestoreTimer);
+    imeRestoreTimer = null;
+    imePauser
+      .pause()
+      .then((names) => {
+        done(names);
+        if (!hostGameModeActive) refreshImePause(); // game mode ended while it was closing them
+      })
+      .catch(() => {});
+    return;
+  }
+  if (!imePauser.pausedNames()) return;
+  const restoreNow = () => {
+    imeRestoreTimer = null;
+    imePauser?.restore().then(done).catch(() => {});
+  };
+  if (sessions === 0 || store.get().pauseImeInGame === false) {
+    if (imeRestoreTimer) clearTimeout(imeRestoreTimer);
+    restoreNow();
+  } else if (!imeRestoreTimer) {
+    imeRestoreTimer = setTimeout(restoreNow, IME_RESTORE_DELAY_MS);
+  }
 }
 
 // A single injection call blocked this long means something on the host held the keyboard / mouse
@@ -411,6 +449,12 @@ function registerIpcHandlers(): void {
     inputController.handleEvent(inputEvent, store.get().allowClipboardSync);
   });
 
+  ipcMain.on('host:game-mode-active', (_event, active: boolean) => {
+    if (hostGameModeActive === !!active) return;
+    hostGameModeActive = !!active;
+    refreshImePause();
+  });
+
   ipcMain.on('host:release-inputs', () => {
     inputController.releaseAllInputs();
   });
@@ -427,7 +471,11 @@ function registerIpcHandlers(): void {
   ipcMain.on('window:titlebar-height', (_event, height: number) => setTitleBarHeight(Number(height) || TITLEBAR_HEIGHT));
 
   ipcMain.handle('app:get-input-diagnostics', async () => {
-    const local: Record<string, unknown> = { ...inputController.getDiagnostics(), keyHookTools: runningKeyHookTools() };
+    const local: Record<string, unknown> = {
+      ...inputController.getDiagnostics(),
+      keyHookTools: runningKeyHookTools(),
+      imePaused: imePauser?.pausedNames() ?? '',
+    };
     if (!inputController.hasRemoteInjector()) return local;
     // Key counters and mouse mapping live in the input service; elevation info is the same either way
     const remote = await inputServiceDiagnostics();
@@ -527,6 +575,7 @@ function registerIpcHandlers(): void {
     viewerToolbarDock?: 'top' | 'left' | 'right' | 'bottom';
     syncDisplayToViewer?: boolean;
     adaptiveSmoothing?: boolean;
+    pauseImeInGame?: boolean;
   }) => {
     const current = store.get();
     const portChanged = partial.listenPort !== undefined && partial.listenPort !== current.listenPort;
@@ -548,6 +597,7 @@ function registerIpcHandlers(): void {
 
     trayManager?.refreshMenu();
     refreshHostClipboardWatch(); // the clipboard-sync setting may have changed
+    refreshImePause(); // the pause-IME setting may have changed
     if (partial.syncDisplayToViewer === false && signalingServer.getActiveSessions().length === 0) {
       void virtualDisplay?.stopNow();
     }
@@ -734,7 +784,11 @@ function onSessionsChanged(): void {
   lastSessionCount = count;
   refreshHostClipboardWatch();
   setStreamingPriority(count > 0);
-  if (count === 0) virtualDisplay?.scheduleStop(VIRTUAL_DISPLAY_GRACE_MS);
+  if (count === 0) {
+    hostGameModeActive = false; // nobody left to play: bring the input methods back
+    virtualDisplay?.scheduleStop(VIRTUAL_DISPLAY_GRACE_MS);
+  }
+  refreshImePause();
 }
 
 /** macOS host: before a viewer's screens are listed, give it a virtual screen shaped like its own. */
@@ -808,6 +862,13 @@ app.whenReady().then(async () => {
 
   signalingServer = new HostSignalingServer(store, inputController, () => mainWindow, onSessionsChanged);
   setupVirtualDisplaySync();
+  if (process.platform === 'win32' && !isLoginWindowMode) {
+    imePauser = new ImePauser(path.join(app.getPath('userData'), 'paused-imes.json'));
+    // A previous run that quit or crashed during game mode left them closed
+    void imePauser.restoreLeftovers().then((names) => {
+      if (names.length) console.log(`[ImePause] Started again after the last run: ${names.join(', ')}`);
+    });
+  }
 
   // Captured keys are fed to the viewer renderer, which forwards them exactly like DOM key events
   if (!isLoginWindowMode) {
@@ -885,7 +946,12 @@ app.on('before-quit', (e) => {
   hostClipboard?.setActive(false);
   inputService?.kill();
   inputController?.dispose();
-  const cleanup = Promise.all([signalingServer?.stop(), upnpMapper.releaseAll(), virtualDisplay?.stopNow()]);
+  const cleanup = Promise.all([
+    signalingServer?.stop(),
+    upnpMapper.releaseAll(),
+    virtualDisplay?.stopNow(),
+    imePauser?.pausedNames() ? imePauser.restore() : null, // started detached: they outlive this process
+  ]);
   Promise.race([cleanup, new Promise((r) => setTimeout(r, 2000))])
     .catch(() => {})
     .finally(() => app.quit());

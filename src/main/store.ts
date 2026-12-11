@@ -74,6 +74,7 @@ export class ConfigStore {
           viewerToolbarDock: (['top', 'left', 'right', 'bottom'] as const).find((d) => d === parsed.viewerToolbarDock) || 'top',
           syncDisplayToViewer: parsed.syncDisplayToViewer === true,
           adaptiveSmoothing: parsed.adaptiveSmoothing !== false,
+          pauseImeInGame: parsed.pauseImeInGame !== false,
           savedDevices: Array.isArray(parsed.savedDevices) ? parsed.savedDevices : [],
           trustedControllers: Array.isArray(parsed.trustedControllers) ? parsed.trustedControllers : [],
         };
@@ -103,6 +104,7 @@ export class ConfigStore {
       viewerToolbarDock: 'top',
       syncDisplayToViewer: false,
       adaptiveSmoothing: true,
+      pauseImeInGame: true,
       savedDevices: [],
       trustedControllers: [],
     };

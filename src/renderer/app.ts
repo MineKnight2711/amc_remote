@@ -53,6 +53,7 @@
     allowClipboardSync: boolean;
     syncDisplayToViewer?: boolean;
     adaptiveSmoothing?: boolean;
+    pauseImeInGame?: boolean;
     mapCtrlToCmd: boolean;
     viewerResolution: string;
     viewerCursor: 'dot' | 'arrow' | 'none';
@@ -176,8 +177,30 @@
       ` perf=${input.perfEvents ?? '?'}ev/${input.perfAvgMs ?? '?'}avg/${input.perfMaxMs ?? '?'}max/${input.perfLoopLagMs ?? '?'}lag` +
       (input.mainLoopLagMs !== undefined ? ` mainLag=${input.mainLoopLagMs}` : '') +
       (input.keyHookTools !== undefined ? ` hooks=${input.keyHookTools || 'none'}` : '') +
+      (input.imePaused ? ` imePaused=${input.imePaused}` : '') +
       ']'
     );
+  }
+
+  // Windows host: it closed its Vietnamese input method for game mode (see main/ime-pause.ts). Said once
+  // per change, so the user knows why EVKey's icon left the host's taskbar and that it comes back.
+  let hostImePaused = '';
+  function noteHostImePaused(input: Record<string, unknown> | null | undefined): void {
+    if (!input || input.imePaused === undefined) return;
+    const now = typeof input.imePaused === 'string' ? input.imePaused : '';
+    if (now === hostImePaused) return;
+    const was = hostImePaused;
+    hostImePaused = now;
+    if (now) {
+      showToast(
+        `Máy đích: đã tạm tắt ${now} trong lúc chơi game (bộ gõ giữ mỗi phím gửi tới ~1 giây làm game đứng). ` +
+          `${now} tự bật lại khi bạn thoát Chế độ game hoặc ngắt kết nối.`,
+        'info',
+        9000
+      );
+    } else if (was) {
+      showToast(`Máy đích: đã bật lại ${was}`, 'info');
+    }
   }
 
   // Windows host: one injected key / click held up for seconds (a key hook such as a Vietnamese IME
@@ -444,6 +467,8 @@
   const elRowSyncDisplay = document.getElementById('row-sync-display')!;
   const elChkSyncDisplay = document.getElementById('chk-sync-display') as HTMLInputElement;
   const elChkSmoothing = document.getElementById('chk-smoothing') as HTMLInputElement;
+  const elRowPauseIme = document.getElementById('row-pause-ime')!;
+  const elChkPauseIme = document.getElementById('chk-pause-ime') as HTMLInputElement;
   const elInputDeviceName = document.getElementById('input-device-name') as HTMLInputElement;
   const elInputListenPort = document.getElementById('input-listen-port') as HTMLInputElement;
   const elBtnSaveHostCfg = document.getElementById('btn-save-host-cfg')!;
@@ -574,6 +599,8 @@
     elRowSyncDisplay.classList.toggle('hidden', currentPlatform !== 'darwin');
     elChkSyncDisplay.checked = !!currentConfig.syncDisplayToViewer;
     elChkSmoothing.checked = currentConfig.adaptiveSmoothing !== false;
+    elRowPauseIme.classList.toggle('hidden', currentPlatform !== 'win32');
+    elChkPauseIme.checked = currentConfig.pauseImeInGame !== false;
     elInputDeviceName.value = currentConfig.deviceName;
     elInputListenPort.value = String(currentConfig.listenPort);
     elRemoteQualitySelect.value = currentConfig.defaultQuality || 'ultra';
@@ -1342,6 +1369,7 @@
       }
       preferFastScreenCodec(pc, videoSender, peerSession.quality);
       hostPeers.set(sessionId, peerSession);
+      if (peerSession.gameMode) reportHostGameMode(); // game mode asked for before the session was set up
       await tuneSenderEncoding(peerSession);
 
       // Share encoder health with the viewer so it can tell CPU/bandwidth limits from network issues
@@ -1602,6 +1630,7 @@
       const track = peer.stream?.getVideoTracks()[0];
       if (track) applyContentHint(track, peer.quality, peer.gameMode);
       peer.sharpLevel = 0; // game mode has its own bitrate: try full size again
+      reportHostGameMode();
       await tuneSenderEncoding(peer);
       console.log(`[HostWebRTC] ${msg.sessionId} game mode ${peer.gameMode ? 'on' : 'off'}`);
     } else if (msg.type === 'change-resolution') {
@@ -1628,6 +1657,12 @@
       peer.pc.close();
     } catch {}
     hostPeers.delete(sessionId);
+    reportHostGameMode();
+  }
+
+  /** Main process: is anyone playing (it pauses the host's Vietnamese input method meanwhile)? */
+  function reportHostGameMode(): void {
+    swiftdesk.setHostGameMode([...hostPeers.values()].some((p) => p.gameMode));
   }
 
   // ============================================================================
@@ -1884,6 +1919,7 @@
       lastHostDiag = msg;
       noteHostInputState(msg.input);
       noteHostInputStall(msg.input);
+      noteHostImePaused(msg.input);
       return;
     }
 
@@ -1967,6 +2003,7 @@
       hostInputBlockedBy = null;
       hostInputStallAt = [];
       hostInputStallWarned = false;
+      hostImePaused = '';
       window.setTimeout(() => syncClipboardToRemote(), 1500);
       elBtnConnectNow.disabled = false;
       elConnectStatusMsg.textContent = '';
@@ -2080,6 +2117,7 @@
           lastHostStats = data;
           noteHostInputState(data.input);
           noteHostInputStall(data.input);
+          noteHostImePaused(data.input);
           lastHostStatsAt = Date.now();
           if (srcChanged) renderResolutionSelect(); // "Gốc" label shows the real capture size
         }
@@ -3907,6 +3945,11 @@
     if (res.config) currentConfig = res.config;
     // Takes effect on the next stats tick of a running session (turning it off drops the delay at once)
     if (!elChkSmoothing.checked && smoothingMs > 0) setViewerPlayoutDelay(0);
+  });
+
+  elChkPauseIme.addEventListener('change', async () => {
+    const res = await swiftdesk.updateSettings({ pauseImeInGame: elChkPauseIme.checked });
+    if (res.config) currentConfig = res.config;
   });
 
   elChkSyncDisplay.addEventListener('change', async () => {

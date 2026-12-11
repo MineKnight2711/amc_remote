@@ -191,6 +191,10 @@
           <svg class="ic"><use href="#i-wifi" /></svg><span>Tự làm mượt khi mạng chập chờn</span>
           <input type="checkbox" id="chk-smoothing" class="switch" />
         </label>
+        <label id="row-pause-ime" class="switch-row hidden" title="Khi có người chơi game trên máy Windows này từ xa (Chế độ game): tạm tắt EVKey / UniKey / OpenKey, vì bộ gõ giữ lại mỗi phím được gửi tới khoảng 1 giây làm game đứng hình. Tự bật lại khi thoát Chế độ game hoặc ngắt kết nối. Gõ tiếng Việt từ máy điều khiển vẫn được (bộ gõ của máy điều khiển ghép chữ).">
+          <svg class="ic"><use href="#i-keyboard" /></svg><span>Tạm tắt bộ gõ khi chơi game từ xa</span>
+          <input type="checkbox" id="chk-pause-ime" class="switch" />
+        </label>
         <div class="switch-row dock-pref-row" title="Vị trí thanh công cụ khi điều khiển máy khác">
           <svg class="ic"><use href="#i-monitor" /></svg><span>Thanh công cụ</span>
           <div id="set-dock-seg" class="tb-dock-seg">
@@ -329,7 +333,7 @@
           <li><b>Chuột/phím đơ ở một cửa sổ</b>: cửa sổ đó chạy quyền Admin, xem <b>Windows: Chế độ Admin</b>.</li>
           <li><b>FPS thấp khi chơi game</b>: giới hạn FPS của game, chọn độ phân giải thấp hơn.</li>
           <li><b>Giật cục, hình vỡ khối khi điều khiển qua Internet</b> (ô đường truyền ghi <b>P2P IPv4 / IPv6</b>, không phải <b>P2P LAN</b>): mạng giữa hai máy mất gói hoặc không đủ băng thông. Cắm dây mạng cho cả hai máy (Wi-Fi hay mất gói nhất); chọn <b>⚡ Ultra</b> thay cho 🚀 Ultimate (cùng băng thông, VP9 cho hình đỡ vỡ khối hơn VP8) hoặc ⚖ Cân bằng nếu mạng yếu. <b>Tự làm mượt khi mạng chập chờn</b> (⚙ Cài đặt, bật sẵn) thêm khoảng 20–60 ms để hình chạy đều; dấu chấm xanh cạnh FPS nghĩa là đang làm mượt.</li>
-          <li><b>Bấm phím di chuyển là game đứng, FPS tụt còn ~1</b>: bộ gõ tiếng Việt trên máy đích (EVKey, UniKey, OpenKey ở chế độ V) giữ lại mỗi phím SwiftDesk gửi tới. Trên máy đích, bấm biểu tượng bộ gõ ở khay hệ thống để chuyển sang <b>E</b> khi chơi, hoặc thoát bộ gõ.</li>
+          <li><b>Bấm phím di chuyển là game đứng, FPS tụt còn ~1</b>: bộ gõ tiếng Việt trên máy đích (EVKey, UniKey, OpenKey ở chế độ V) giữ lại mỗi phím SwiftDesk gửi tới. Máy đích Windows tự tạm tắt bộ gõ khi bạn bật Chế độ game và tự bật lại sau (⚙ Cài đặt → <b>Tạm tắt bộ gõ khi chơi game từ xa</b>, bật sẵn; cần bản mới trên máy đích).</li>
           <li>Log: Windows <code>%APPDATA%\SwiftDesk\logs</code> · macOS <code>~/Library/Logs/SwiftDesk</code>.</li>
         </ul></div>
       </details>

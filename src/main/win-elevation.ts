@@ -84,6 +84,21 @@ export function isSelfElevated(): boolean {
   return !!selfElevated;
 }
 
+/** Full path of a process's executable ('' when it can't be read). */
+export function processImagePath(pid: number): string {
+  const f = load();
+  if (!f || !pid) return '';
+  const handle = f.openProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+  if (!handle) return '';
+  try {
+    const name = new Uint16Array(520);
+    const size = [name.length];
+    return f.queryImageName(handle, 0, name, size) ? String.fromCharCode(...name.subarray(0, size[0])) : '';
+  } finally {
+    f.closeHandle(handle);
+  }
+}
+
 /** Elevation and executable name of a process; unreadable tokens count as elevated. */
 export function processElevation(pid: number): { elevated: boolean; exe: string } | null {
   const f = load();

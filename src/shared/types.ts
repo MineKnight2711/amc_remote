@@ -55,6 +55,9 @@ export interface AppConfig {
   // Viewer: when the stream loses packets / freezes, hold frames a few tens of ms so resends and
   // bursts are absorbed (smooth) instead of showing each frame the instant it's decoded (lowest delay)
   adaptiveSmoothing: boolean;
+  // Windows host: close EVKey / UniKey / OpenKey while a viewer plays in game mode (they held every
+  // injected key ~1 s and froze the game), and start them again afterwards
+  pauseImeInGame: boolean;
   savedDevices: SavedDevice[];
   trustedControllers: TrustedController[];
 }
