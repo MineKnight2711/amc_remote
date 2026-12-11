@@ -4,6 +4,7 @@
   "description": "Ultra-low-latency Cross-Platform Remote Desktop (Windows & macOS) with Cloud ID & WebRTC 60FPS",
   "main": "dist/main/index.js",
   "scripts": {
+    "prebuild": "node scripts/check-electron.js",
     "build": "tsc && node scripts/copy-assets.js",
     "start": "npm run build && node scripts/start-app.js",
     "dev": "npm run build && node scripts/start-app.js",
