@@ -3,6 +3,7 @@
 (() => {
   // ultimate: 120 FPS / lowest latency (≤1080p, needs a strong link); ultra: sharpest at 60 FPS
   type Quality = 'ultimate' | 'ultra' | 'balanced' | 'low';
+  type ConnectionPath = 'p2p-ipv6' | 'relay';
   const QUALITIES: readonly Quality[] = ['ultimate', 'ultra', 'balanced', 'low'];
   const QUALITY_LABEL: Record<Quality, string> = {
     ultimate: 'Ultimate · 120 FPS, độ trễ thấp nhất',
@@ -85,10 +86,11 @@
   let currentPlatform = 'win32';
   let localNetworks: NetworkInterfaceInfo[] = [];
 
-  // Host WebRTC Sessions (when other machines control this computer)
+  // Host sessions (when other machines control this computer)
   interface HostPeerSession {
     sessionId: string;
-    pc: RTCPeerConnection;
+    pc: RTCPeerConnection | null;
+    ipv6Only: boolean;
     stream: MediaStream | null;
     videoSender: RTCRtpSender | null;
     fastChannel: RTCDataChannel | null;
@@ -125,9 +127,11 @@
     height: number;
   }
   const hostPeers = new Map<string, HostPeerSession>();
+  const startingHostSessions = new Map<string, AbortController>();
 
   // Client Viewer State (when this computer controls a remote machine)
   let clientTransport: 'ws' | 'cloud' = 'cloud';
+  let clientConnectionPath: ConnectionPath = 'p2p-ipv6';
   let clientSessionId = '';
   let clientTargetDeviceId = '';
   let clientWs: WebSocket | null = null;
@@ -136,12 +140,13 @@
   let clientReliableChannel: RTCDataChannel | null = null;
   let clientPendingIce: RTCIceCandidateInit[] = [];
   let clientRemoteDescSet = false;
+  let clientHostPathConfirmed = false;
+  let clientRemoteIce = { sdp: 0, trickled: 0, rejected: 0 };
   let clientUsedPassword = '';
   let clientQuality: Quality = 'ultra';
   let clientConnectTimer: number | null = null;
   let clientWebRtcFallbackTimer: number | null = null;
   let clientHasWebRtcVideo = false;
-  let clientNatOwner = '';
   let lastHostStats: {
     fps: number;
     width: number;
@@ -298,8 +303,54 @@
    * RTCSessionDescription / RTCIceCandidate expose their fields as prototype getters, so passing
    * them through contextBridge / IPC yields an empty `{}`. Always convert to plain objects first!
    */
-  function toPlainSdp(desc: RTCSessionDescription | null): RTCSessionDescriptionInit | null {
-    return desc ? { type: desc.type, sdp: desc.sdp } : null;
+  function toPlainSdp(desc: RTCSessionDescription | null, ipv6Only: boolean): RTCSessionDescriptionInit | null {
+    return desc ? { type: desc.type, sdp: ipv6Only ? filterIpv6Sdp(desc.sdp) : desc.sdp } : null;
+  }
+
+  function isDirectIpv6Candidate(candidate: unknown): candidate is string {
+    if (typeof candidate !== 'string') return false;
+    // ICE candidate grammar: foundation, component, protocol, priority, address, port, typ, type.
+    const fields = candidate.trim().split(/\s+/);
+    const address = fields[4]?.toLowerCase();
+    return !!address?.includes(':') && !address.startsWith('::ffff:') && fields[7] !== 'relay';
+  }
+
+  function filterIpv6Sdp(sdp: string): string {
+    // Candidates can also be embedded in SDP if gathering has already started.
+    return sdp.split(/\r?\n/)
+      .filter((line) => !line.startsWith('a=candidate:') || isDirectIpv6Candidate(line.slice(2)))
+      .join('\r\n');
+  }
+
+  /** Send gathered candidates with the initial SDP so losing a trickle message cannot strand ICE. */
+  async function collectInitialIpv6Sdp(
+    pc: RTCPeerConnection,
+    sendLateCandidate: (candidate: RTCIceCandidateInit) => void
+  ): Promise<RTCSessionDescriptionInit | null> {
+    if (pc.iceGatheringState !== 'complete') {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          pc.removeEventListener('icegatheringstatechange', onGatheringChange);
+          resolve();
+        };
+        const onGatheringChange = () => {
+          if (pc.iceGatheringState === 'complete') finish();
+        };
+        const timer = window.setTimeout(finish, 1800);
+        pc.addEventListener('icegatheringstatechange', onGatheringChange);
+      });
+    }
+    const description = toPlainSdp(pc.localDescription, true);
+    if (!description?.sdp || pc.iceGatheringState === 'complete') return description;
+
+    const bundledCandidates = new Set(description.sdp.split('\r\n').filter((line) => line.startsWith('a=candidate:')));
+    pc.addEventListener('icecandidate', ({ candidate }) => {
+      if (candidate && isDirectIpv6Candidate(candidate.candidate) && !bundledCandidates.has(`a=${candidate.candidate}`)) {
+        sendLateCandidate(candidate.toJSON());
+      }
+    });
+    return description;
   }
 
   function isValidSdp(sdp: any): sdp is RTCSessionDescriptionInit {
@@ -510,6 +561,7 @@
   const elRemoteIpInput = document.getElementById('remote-ip-input') as HTMLInputElement;
   const elRemotePassInput = document.getElementById('remote-password-input') as HTMLInputElement;
   const elRemoteQualitySelect = document.getElementById('remote-quality-select') as HTMLSelectElement;
+  const elConnectViaRelay = document.getElementById('connect-via-relay') as HTMLInputElement;
   const elConnectStatusMsg = document.getElementById('connect-status-msg')!;
   const elBtnConnectNow = document.getElementById('btn-connect-now') as HTMLButtonElement;
 
@@ -1352,13 +1404,12 @@
     };
   }
 
-  // Frame relay (used only when WebRTC P2P cannot connect) travels through the cloud broker, where
-  // a round trip costs ~0.5s. Keep a few frames in flight so FPS isn't capped at 1 / RTT.
+  // Frame relay uses the signaling link. Keep a few frames in flight so FPS isn't capped at 1 / RTT.
   const RELAY_MAX_IN_FLIGHT = 3;
   const RELAY_ACK_TIMEOUT_MS = 1500;
   const RELAY_REFRESH_MS = 1000;
 
-  function startHostFrameRelayFallback(peer: HostPeerSession): void {
+  function startHostFrameRelay(peer: HostPeerSession): void {
     if (peer.frameRelayTimer || !peer.stream) return;
 
     const video = document.createElement('video');
@@ -1431,58 +1482,68 @@
   // Both sides write a per-sample health line to the log for this long after connecting
   const HEALTH_LOG_WINDOW_MS = 45_000;
 
-  async function startHostWebRTCSession(data: {
+  async function startHostSession(data: {
     sessionId: string;
     sourceId: string;
     displayId: string;
     quality: Quality;
+    connectionPath?: ConnectionPath;
     maxResolution?: MaxResolution | null;
     audio?: boolean; // the viewer plays sound
     audioOn?: boolean; // ...and has it on
   }): Promise<void> {
     const { sessionId, sourceId, displayId, quality } = data;
     cleanupHostSession(sessionId);
+    const startup = new AbortController();
+    startingHostSessions.set(sessionId, startup);
 
     try {
       const stream = await captureDisplayStream(sourceId, quality);
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      if (startup.signal.aborted) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const ipv6Only = data.connectionPath === 'p2p-ipv6';
+      const pc = data.connectionPath === 'relay' ? null : new RTCPeerConnection(RTC_CONFIG);
 
       // Host MUST create DataChannels BEFORE createOffer so SDP includes m=application SCTP!
-      const fastChannel = pc.createDataChannel('input-fast', {
+      const fastChannel = pc?.createDataChannel('input-fast', {
         ordered: false,
         maxRetransmits: 0,
-      });
-      const reliableChannel = pc.createDataChannel('input-reliable', {
+      }) ?? null;
+      const reliableChannel = pc?.createDataChannel('input-reliable', {
         ordered: true,
-      });
-      bindHostDataChannel(fastChannel, sessionId);
-      bindHostDataChannel(reliableChannel, sessionId);
+      }) ?? null;
+      if (fastChannel) bindHostDataChannel(fastChannel, sessionId);
+      if (reliableChannel) bindHostDataChannel(reliableChannel, sessionId);
 
-      pc.ondatachannel = (event) => {
-        bindHostDataChannel(event.channel, sessionId);
-      };
-
-      const sendIce = (candidate: RTCIceCandidateInit) =>
-        swiftdesk.sendSignalToClient(sessionId, { type: 'webrtc-ice', candidate });
       const gatheredKinds = new Set<string>(); // for diagnostics, e.g. "host6 srflx4"
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          gatheredKinds.add(`${event.candidate.type}${String(event.candidate.address || '').includes(':') ? '6' : '4'}`);
-          sendIce(event.candidate.toJSON());
-          advertiseUpnpCandidate(`host:${sessionId}`, event.candidate, sendIce);
-        }
+      const sendIce = (candidate: RTCIceCandidateInit) => {
+        if (hostPeers.get(sessionId)?.pc === pc) swiftdesk.sendSignalToClient(sessionId, { type: 'webrtc-ice', candidate });
       };
+      if (pc) {
+        pc.ondatachannel = (event) => bindHostDataChannel(event.channel, sessionId);
+        pc.onicecandidate = ({ candidate }) => {
+          if (!candidate || (ipv6Only && !isDirectIpv6Candidate(candidate.candidate))) return;
+          gatheredKinds.add(`${candidate.type}${String(candidate.address || '').includes(':') ? '6' : '4'}`);
+          if (!ipv6Only) {
+            sendIce(candidate.toJSON());
+            void advertiseUpnpCandidate(`host:${sessionId}`, candidate, sendIce);
+          }
+        };
+      }
 
       const videoTrack = stream.getVideoTracks()[0];
-      const videoSender = pc.addTrack(videoTrack, stream);
+      const videoSender = pc?.addTrack(videoTrack, stream) ?? null;
       // Sound in a stream of its own: in the picture's stream the viewer would hold frames back for lip sync
-      const audioSender = data.audio
+      const audioSender = pc && data.audio
         ? pc.addTransceiver('audio', { direction: 'sendonly', streams: [new MediaStream()] }).sender
         : null;
 
       const peerSession: HostPeerSession = {
         sessionId,
         pc,
+        ipv6Only,
         stream,
         videoSender,
         fastChannel,
@@ -1508,6 +1569,7 @@
         audioCapturing: !!audioSender && currentPlatform === 'win32',
         audioOn: data.audioOn !== false,
       };
+      hostPeers.set(sessionId, peerSession);
       const pending = pendingHostSettings.get(sessionId);
       if (pending) {
         pendingHostSettings.delete(sessionId);
@@ -1517,13 +1579,13 @@
         if (pending.audioOn !== undefined) peerSession.audioOn = pending.audioOn;
         if (pending.quality && captureKey(pending.quality) !== captureKey(quality)) {
           await replaceHostCapture(peerSession, sourceId); // e.g. 120 FPS asked for while capture started
+          if (startup.signal.aborted) return;
         }
         if (pending.quality || pending.gameMode !== undefined) {
           applyContentHint(peerSession.stream?.getVideoTracks()[0] || videoTrack, peerSession.quality, peerSession.gameMode);
         }
       }
-      preferFastScreenCodec(pc, videoSender, peerSession.quality);
-      hostPeers.set(sessionId, peerSession);
+      if (pc && videoSender) preferFastScreenCodec(pc, videoSender, peerSession.quality);
       if (peerSession.gameMode) reportHostGameMode(); // game mode asked for before the session was set up
       void syncHostAudio(peerSession); // a Mac / "off" says so now; the capture below says the rest
       if (peerSession.audioCapturing) {
@@ -1545,6 +1607,7 @@
           });
       }
       await tuneSenderEncoding(peerSession);
+      if (startup.signal.aborted) return;
 
       // Share encoder health with the viewer so it can tell CPU/bandwidth limits from network issues
       const hostSessionStartedAt = Date.now();
@@ -1559,12 +1622,13 @@
       peerSession.statsTimer = window.setInterval(async () => {
         void reconcileSenderScale(peerSession);
         const input = await swiftdesk.getInputDiagnostics().catch(() => null);
-        if (reliableChannel.readyState !== 'open') {
+        if (hostPeers.get(sessionId) !== peerSession) return;
+        if (!pc || reliableChannel?.readyState !== 'open') {
           // P2P is down (frame relay): report over the signaling path instead
           swiftdesk.sendSignalToClient(sessionId, {
             type: 'host-diag',
-            ice: pc.iceConnectionState,
-            gathering: pc.iceGatheringState,
+            ice: pc?.iceConnectionState ?? 'none',
+            gathering: pc?.iceGatheringState ?? 'none',
             localCands: [...gatheredKinds].sort().join(' ') || 'none',
             input,
           });
@@ -1668,6 +1732,9 @@
         } catch {}
       }, 2000);
 
+      if (!pc || pending?.frameRelay) startHostFrameRelay(peerSession);
+      if (!pc) return;
+
       pc.onconnectionstatechange = () => {
         console.log(`[HostWebRTC] ${sessionId} connection state: ${pc.connectionState}`);
         if (pc.connectionState === 'connected') {
@@ -1680,20 +1747,31 @@
         offerToReceiveVideo: false,
       });
       await pc.setLocalDescription(offer);
+      const sdp = ipv6Only ? await collectInitialIpv6Sdp(pc, sendIce) : toPlainSdp(pc.localDescription, false);
+      if (startup.signal.aborted) return;
 
       swiftdesk.sendSignalToClient(sessionId, {
         type: 'webrtc-offer',
-        sdp: toPlainSdp(pc.localDescription),
+        sdp,
         displayId,
       });
     } catch (err) {
-      console.error('[HostWebRTC] Failed to start capture:', err);
+      if (!startup.signal.aborted) {
+        cleanupHostSession(sessionId);
+        console.error('[HostWebRTC] Failed to start the stream:', err);
+      }
+    } finally {
+      if (startingHostSessions.get(sessionId) === startup) startingHostSessions.delete(sessionId);
     }
   }
 
   /** Captures the source again with the peer's current quality and swaps it into the running stream. */
   async function replaceHostCapture(peer: HostPeerSession, sourceId: string): Promise<void> {
     const newStream = await captureDisplayStream(sourceId, peer.quality);
+    if (hostPeers.get(peer.sessionId) !== peer) {
+      newStream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     const newTrack = newStream.getVideoTracks()[0];
     if (newTrack) applyContentHint(newTrack, peer.quality, peer.gameMode);
     if (peer.videoSender && newTrack) {
@@ -1712,13 +1790,13 @@
 
   /** New offer with the codec order of the peer's quality (the viewer answers on the same connection). */
   async function renegotiateHostCodec(peer: HostPeerSession): Promise<void> {
-    if (!peer.videoSender || !peer.remoteDescSet || peer.pc.signalingState !== 'stable') return;
+    if (!peer.pc || !peer.videoSender || !peer.remoteDescSet || peer.pc.signalingState !== 'stable') return;
     try {
       preferFastScreenCodec(peer.pc, peer.videoSender, peer.quality);
       await peer.pc.setLocalDescription(await peer.pc.createOffer());
       swiftdesk.sendSignalToClient(peer.sessionId, {
         type: 'webrtc-offer',
-        sdp: toPlainSdp(peer.pc.localDescription),
+        sdp: toPlainSdp(peer.pc.localDescription, peer.ipv6Only),
         displayId: peer.activeDisplayId,
       });
     } catch (err) {
@@ -1731,7 +1809,7 @@
   // native resolution although the viewer had asked for less.
   const pendingHostSettings = new Map<
     string,
-    { maxResolution?: MaxResolution | null; quality?: Quality; gameMode?: boolean; audioOn?: boolean }
+    { maxResolution?: MaxResolution | null; quality?: Quality; gameMode?: boolean; audioOn?: boolean; frameRelay?: boolean }
   >();
 
   async function handleHostSignalFromClient(msg: any): Promise<void> {
@@ -1742,12 +1820,13 @@
       else if (msg.type === 'change-quality' && isQuality(msg.quality)) pending.quality = msg.quality;
       else if (msg.type === 'game-mode') pending.gameMode = !!msg.on;
       else if (msg.type === 'audio') pending.audioOn = !!msg.on;
+      else if (msg.type === 'request-frame-relay') pending.frameRelay = true;
       else return;
       pendingHostSettings.set(msg.sessionId, pending);
       return;
     }
 
-    if (msg.type === 'webrtc-answer') {
+    if (msg.type === 'webrtc-answer' && peer.pc) {
       if (!isValidSdp(msg.sdp)) {
         console.error('[HostWebRTC] Received empty/invalid answer SDP:', msg.sdp);
         return;
@@ -1755,20 +1834,17 @@
       try {
         await peer.pc.setRemoteDescription({
           type: msg.sdp.type,
-          sdp: boostSdpVideoBitrate(msg.sdp.sdp || '', peer.quality),
+          sdp: boostSdpVideoBitrate(peer.ipv6Only ? filterIpv6Sdp(msg.sdp.sdp) : msg.sdp.sdp, peer.quality),
         });
       } catch (err) {
         console.error('[HostWebRTC] setRemoteDescription(answer) failed:', err);
         return;
       }
       peer.remoteDescSet = true;
-      for (const cand of peer.pendingIce) {
-        try {
-          await peer.pc.addIceCandidate(new RTCIceCandidate(cand));
-        } catch {}
-      }
-      peer.pendingIce = [];
-    } else if (msg.type === 'webrtc-ice' && msg.candidate) {
+      const pc = peer.pc;
+      await Promise.all(peer.pendingIce.splice(0).map((candidate) => pc.addIceCandidate(candidate).catch(() => {})));
+    } else if (msg.type === 'webrtc-ice' && peer.pc && msg.candidate) {
+      if (peer.ipv6Only && !isDirectIpv6Candidate(msg.candidate.candidate || '')) return;
       if (!peer.remoteDescSet) {
         peer.pendingIce.push(msg.candidate);
       } else {
@@ -1780,7 +1856,7 @@
       peer.relayInFlight = Math.max(0, peer.relayInFlight - 1);
       peer.relayLastAckAt = performance.now();
     } else if (msg.type === 'request-frame-relay') {
-      startHostFrameRelayFallback(peer);
+      startHostFrameRelay(peer);
     } else if (msg.type === 'switch-display' && msg.sourceId) {
       try {
         await replaceHostCapture(peer, msg.sourceId);
@@ -1830,6 +1906,8 @@
   }
 
   function cleanupHostSession(sessionId: string): void {
+    startingHostSessions.get(sessionId)?.abort();
+    startingHostSessions.delete(sessionId);
     const peer = hostPeers.get(sessionId);
     if (!peer) return;
     stopHostFrameRelay(peer);
@@ -1843,7 +1921,7 @@
     }
     peer.audioTrack?.stop();
     try {
-      peer.pc.close();
+      peer.pc?.close();
     } catch {}
     hostPeers.delete(sessionId);
     reportHostGameMode();
@@ -1925,21 +2003,27 @@
     lastHostActivityAt = Date.now();
   }
 
+  function selectedConnectionPath(): ConnectionPath {
+    return elConnectViaRelay.checked ? 'relay' : 'p2p-ipv6';
+  }
+
   function connectViaCloudId(
     options: {
       targetDeviceId: string;
       password?: string;
       trustToken?: string;
     },
+    path = selectedConnectionPath(),
     isRetry = false
   ): void {
     if (!isRetry) cancelReconnect(); // a user-initiated connect replaces any pending retry
     disconnectClientViewer(false);
-    lastConnect = (retry) => connectViaCloudId(options, retry);
+    lastConnect = (retry) => connectViaCloudId(options, path, retry);
     if (isRetry) showReconnectingOverlay('Đang kết nối lại với máy đích...');
 
     const formattedId = formatDeviceIdDisplay(options.targetDeviceId);
     clientTransport = 'cloud';
+    clientConnectionPath = path;
     clientTargetDeviceId = formattedId;
     clientSessionId = generateUuid();
     clientQuality = (elRemoteQualitySelect.value as Quality) || 'ultra';
@@ -1984,12 +2068,14 @@
       password: passwordToUse,
       trustToken: trustTokenToUse,
       quality: clientQuality,
+      connectionPath: path,
       // This viewer plays the host's sound. Said here, not only in client-webrtc-ready: over the broker
       // that one can arrive after the host has already started the stream (without sound)
-      audio: true,
+      audio: path === 'p2p-ipv6',
       audioOn: viewerAudioOn(),
     };
     void getViewerDisplay().then((viewerDisplay) => {
+      if (clientTransport !== 'cloud' || clientSessionId !== authRequest.sessionId) return;
       swiftdesk.sendClientCloudMessage(formattedId, { ...authRequest, viewerDisplay });
     });
   }
@@ -2010,15 +2096,17 @@
       password?: string;
       trustToken?: string;
     },
+    path = selectedConnectionPath(),
     isRetry = false
   ): void {
     if (!isRetry) cancelReconnect();
     disconnectClientViewer(false);
-    lastConnect = (retry) => connectViaDirectIp(options, retry);
+    lastConnect = (retry) => connectViaDirectIp(options, path, retry);
     if (isRetry) showReconnectingOverlay('Đang kết nối lại với máy đích...');
 
     const { ip, port } = options;
     clientTransport = 'ws';
+    clientConnectionPath = path;
     clientQuality = (elRemoteQualitySelect.value as Quality) || 'ultra';
     activeRemoteIp = ip;
     activeRemotePort = port;
@@ -2063,14 +2151,16 @@
           password: passwordToUse,
           trustToken: trustTokenToUse,
           quality: clientQuality,
+          connectionPath: path,
           viewerDisplay,
-          audio: true, // see connectViaCloudId
+          audio: path === 'p2p-ipv6', // see connectViaCloudId
           audioOn: viewerAudioOn(),
         })
       );
     };
 
     ws.onmessage = async (event) => {
+      if (ws !== clientWs) return;
       try {
         const msg = JSON.parse(event.data);
         await handleClientSignalingMessage(msg);
@@ -2135,16 +2225,25 @@
       noteHostActivity();
       sendClientSignaling({ type: 'frame-ack', frameId: msg.frameId });
       if (!clientHasWebRtcVideo) {
+        if (!elViewerLoading.classList.contains('hidden')) {
+          setStatPath('Relay', 'relay');
+          elViewerStage.focus();
+        }
         elViewerLoading.classList.add('hidden');
         elRemoteVideo.classList.add('hidden');
         elRemoteCanvas.classList.remove('hidden');
 
+        const session = clientWs ?? clientSessionId;
         const img = new Image();
         img.onload = () => {
+          if (session !== (clientWs ?? clientSessionId) || clientHasWebRtcVideo || elRemoteCanvas.classList.contains('hidden')) return;
           if (elRemoteCanvas.width !== img.width || elRemoteCanvas.height !== img.height) {
             elRemoteCanvas.width = img.width;
             elRemoteCanvas.height = img.height;
-            elStatRes.textContent = `${img.width}x${img.height}`;
+          }
+          const resolution = `${img.width}x${img.height}`;
+          if (elStatRes.textContent !== resolution) {
+            elStatRes.textContent = resolution;
             applyVideoLayout();
           }
           const ctx = elRemoteCanvas.getContext('2d');
@@ -2191,6 +2290,7 @@
       if (isReconnecting()) showToast('Đã kết nối lại với máy đích', 'success');
       cancelReconnect();
       sessionEstablished = true;
+      clientHostPathConfirmed = msg.connectionPath === clientConnectionPath;
       noteHostActivity();
       // New session: push the current clipboard once the channels are up
       lastClipboardSent = '';
@@ -2207,13 +2307,14 @@
 
       const hostInfo = msg.hostInfo || {};
 
-      // CRITICAL: Initialize WebRTC synchronously BEFORE any async await so we NEVER miss webrtc-offer!
       openViewerOverlay(hostInfo, msg.displays || [], clientQuality);
-      setupClientWebRTC();
       // Before client-webrtc-ready, so the host applies it from the very first frame
       sendResolutionToHost();
-      // audio: this viewer plays the host's sound (an older one would show it as the picture)
-      sendClientSignaling({ type: 'client-webrtc-ready', audio: true, audioOn: viewerAudioOn() });
+      if (clientConnectionPath === 'p2p-ipv6') {
+        if (!clientPc) setupClientWebRTC();
+        // audio: this viewer plays the host's sound (an older one would show it as the picture)
+        sendClientSignaling({ type: 'client-webrtc-ready', audio: true, audioOn: viewerAudioOn() });
+      }
 
       // Save device asynchronously in background
       const isCloud = clientTransport === 'cloud';
@@ -2242,6 +2343,11 @@
     }
 
     if (msg.type === 'webrtc-offer') {
+      if (clientConnectionPath === 'relay') {
+        // Older hosts still send an offer. Their capture is now ready to serve a relay request.
+        requestFrameRelayNow();
+        return;
+      }
       if (!isValidSdp(msg.sdp)) {
         console.error('[ClientViewer] Received empty/invalid offer SDP:', msg.sdp);
         return;
@@ -2254,24 +2360,27 @@
         activeRemoteDisplayId = String(msg.displayId);
       }
       try {
-        await pc.setRemoteDescription(msg.sdp);
+        const isInitialOffer = !clientRemoteDescSet;
+        const remoteSdp = filterIpv6Sdp(msg.sdp.sdp);
+        await pc.setRemoteDescription({ type: msg.sdp.type, sdp: remoteSdp });
+        if (pc !== clientPc) return;
         clientRemoteDescSet = true;
+        clientRemoteIce.sdp = remoteSdp.split('\r\n').filter((line) => line.startsWith('a=candidate:')).length;
 
         // Flush any ICE candidates that arrived before setRemoteDescription
-        for (const cand of clientPendingIce) {
-          try {
-            await pc.addIceCandidate(cand);
-          } catch {}
-        }
-        clientPendingIce = [];
+        await Promise.all(clientPendingIce.splice(0).map((candidate) => addViewerIceCandidate(pc, candidate)));
 
         const answer = await pc.createAnswer();
         await pc.setLocalDescription({ type: 'answer', sdp: stereoOpusSdp(answer.sdp || '') });
-        sendClientSignaling({
-          type: 'webrtc-answer',
-          sdp: toPlainSdp(pc.localDescription),
-        });
+        const sdp = isInitialOffer
+          ? await collectInitialIpv6Sdp(pc, (candidate) => {
+              if (pc === clientPc) sendClientSignaling({ type: 'webrtc-ice', candidate });
+            })
+          : toPlainSdp(pc.localDescription, true);
+        if (pc !== clientPc) return;
+        sendClientSignaling({ type: 'webrtc-answer', sdp });
       } catch (err) {
+        if (pc !== clientPc) return;
         console.error('[ClientViewer] WebRTC offer/answer failed:', err);
         requestFrameRelayNow();
       }
@@ -2281,12 +2390,12 @@
       renderAudioButton();
       if (remoteAudioState === 'off' && was === 'on') showToast(audioUnavailableReason(), 'info');
     } else if (msg.type === 'webrtc-ice' && msg.candidate) {
+      if (clientConnectionPath === 'relay' || !isDirectIpv6Candidate(msg.candidate.candidate || '')) return;
+      clientRemoteIce.trickled++;
       if (!clientPc || !clientRemoteDescSet) {
         clientPendingIce.push(msg.candidate);
       } else {
-        try {
-          await clientPc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-        } catch {}
+        await addViewerIceCandidate(clientPc, msg.candidate);
       }
     } else if (msg.type === 'session-closed') {
       if (msg.reconnect && sessionEstablished) {
@@ -2296,6 +2405,14 @@
       showToast(msg.reason || 'Máy chủ đã đóng kết nối', 'info');
       cancelReconnect();
       disconnectClientViewer(false);
+    }
+  }
+
+  async function addViewerIceCandidate(pc: RTCPeerConnection, candidate: RTCIceCandidateInit): Promise<void> {
+    try {
+      await pc.addIceCandidate(candidate);
+    } catch {
+      if (pc === clientPc) clientRemoteIce.rejected++;
     }
   }
 
@@ -2330,45 +2447,12 @@
   }
 
   function setupClientWebRTC(): void {
-    if (clientPc) {
-      try {
-        clientPc.close();
-      } catch {}
-    }
-    clientHasWebRtcVideo = false;
-    clientRemoteDescSet = false;
-    clientPendingIce = [];
-    lastHostStats = null;
-    lastHostDiag = null;
-    // A new connection starts at zero delay with fresh counters
-    clientVideoReceiver = null;
-    smoothingMs = 0;
-    smoothingTroubleAt = [];
-    smoothingLastTroubleAt = 0;
-    rxPrev ={ lost: 0, packets: 0, freezes: 0, jbDelay: 0, jbEmitted: 0 };
-    elViewerStats.classList.remove('smoothing');
-    elRemoteVideo.classList.remove('hidden');
-    elRemoteCanvas.classList.add('hidden');
-
     const pc = new RTCPeerConnection(RTC_CONFIG);
     clientPc = pc;
-    if (clientNatOwner) swiftdesk.releaseUdpMappings(clientNatOwner);
-    const natOwner = `client:${generateUuid()}`;
-    clientNatOwner = natOwner;
 
     // Receive DataChannels created by Host
     pc.ondatachannel = (ev) => {
       bindClientDataChannel(ev.channel);
-    };
-
-    const sendIce = (candidate: RTCIceCandidateInit) => {
-      if (pc === clientPc) sendClientSignaling({ type: 'webrtc-ice', candidate });
-    };
-    pc.onicecandidate = (ev) => {
-      if (ev.candidate) {
-        sendIce(ev.candidate.toJSON());
-        advertiseUpnpCandidate(natOwner, ev.candidate, sendIce);
-      }
     };
 
     pc.onconnectionstatechange = () => {
@@ -2382,6 +2466,7 @@
     };
 
     pc.ontrack = (ev) => {
+      if (pc !== clientPc) return;
       const receiver = ev.receiver as any;
       if (receiver) {
         if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
@@ -2397,9 +2482,8 @@
       }
 
       if (ev.streams && ev.streams[0]) {
-        elRemoteVideo.srcObject = ev.streams[0];
-        elRemoteVideo.play().catch(() => {});
-        elRemoteVideo.onloadedmetadata = () => {
+        elRemoteVideo.onloadeddata = () => {
+          if (pc !== clientPc) return;
           clientHasWebRtcVideo = true;
           if (clientWebRtcFallbackTimer) {
             clearTimeout(clientWebRtcFallbackTimer);
@@ -2414,17 +2498,24 @@
           }
           applyVideoLayout();
         };
+        elRemoteVideo.srcObject = ev.streams[0];
+        elRemoteVideo.play().catch(() => {});
       }
     };
 
-    // Only fall back to frame relay if WebRTC genuinely fails after 8 seconds
+    // Leave time for ICE checks, including the host's capture and signaling over MQTT.
     if (clientWebRtcFallbackTimer) clearTimeout(clientWebRtcFallbackTimer);
     clientWebRtcFallbackTimer = window.setTimeout(() => {
       clientWebRtcFallbackTimer = null;
       if (!clientHasWebRtcVideo) {
         requestFrameRelayNow();
       }
-    }, 8000);
+    }, 16000);
+  }
+
+  function describeRemoteIceSignaling(): string {
+    const { sdp, trickled, rejected } = clientRemoteIce;
+    return `signaling[sdp6=${sdp} trickle6=${trickled} rejected=${rejected} host-mode=${clientHostPathConfirmed ? 'confirmed' : 'unconfirmed'}]`;
   }
 
   function requestFrameRelayNow(): void {
@@ -2433,6 +2524,21 @@
       clientWebRtcFallbackTimer = null;
     }
     if (!elViewerOverlay.classList.contains('hidden')) {
+      if (clientConnectionPath === 'p2p-ipv6' && clientPc && !elViewerLoading.classList.contains('hidden')) {
+        elViewerLoadingText.textContent = 'Đang chuyển sang Relay...';
+        const pc = clientPc;
+        void pc.getStats().then((reports) => {
+          if (pc !== clientPc) return;
+          const stats = new Map<string, any>();
+          reports.forEach((report) => stats.set(report.id, report));
+          const host = lastHostDiag?.localCands || 'unknown';
+          console.log(
+            `[ClientViewer] IPv6 fallback: ice=${pc.iceConnectionState} ` +
+            `local[${summarizeCandidates(stats, 'local-candidate')}] ` +
+            `remote[${summarizeCandidates(stats, 'remote-candidate')}] host[${host}] ${describeRemoteIceSignaling()}`
+          );
+        }).catch(() => {});
+      }
       sendClientSignaling({ type: 'request-frame-relay' });
     }
   }
@@ -2454,14 +2560,17 @@
     renderGameSensitivity();
     applyCursorMode();
     elViewerQualitySelect.value = quality;
-    elViewerLoadingText.textContent = 'Đang thiết lập đường truyền P2P 60FPS độ phân giải gốc...';
+    elViewerLoadingText.textContent = clientConnectionPath === 'relay'
+      ? 'Đang kết nối qua Relay...'
+      : 'Đang thiết lập đường truyền P2P IPv6...';
     elViewerLoading.classList.remove('hidden');
     elViewerOverlay.classList.remove('hidden');
     pushCaptureState(); // after the overlay is shown, so overlayOpen is reported true
     elStatFps.textContent = '-- FPS';
     elStatPing.textContent = '-- ms';
     elStatRes.textContent = '--';
-    setStatPath('--', '');
+    if (clientConnectionPath === 'relay') setStatPath('Relay', 'relay');
+    else setStatPath('--', '');
     elViewerStats.classList.remove('limited');
     lastDiagnostics = '';
     closeToolbarPopups();
@@ -2530,7 +2639,9 @@
         }
         const hd = lastHostDiag;
         lastDiagnostics =
-          `path=Relay (P2P failed) fps=${relayFramesCount} ping=${currentPingMs}ms | ${iceSummary} | ` +
+          `path=Relay (${clientConnectionPath === 'relay' ? 'selected' : 'IPv6 fallback'}) ` +
+          `fps=${relayFramesCount} ping=${currentPingMs}ms | ${iceSummary} | ` +
+          (clientConnectionPath === 'p2p-ipv6' ? `${describeRemoteIceSignaling()} | ` : '') +
           (hd
             ? `host: ice=${hd.ice} gathering=${hd.gathering} local[${hd.localCands}] ${formatInputDiagnostics(hd.input)}`
             : 'host: ?');
@@ -2693,10 +2804,21 @@
       } catch {}
       clientPc = null;
     }
-    if (clientNatOwner) {
-      swiftdesk.releaseUdpMappings(clientNatOwner);
-      clientNatOwner = '';
-    }
+    clientRemoteDescSet = false;
+    clientHostPathConfirmed = false;
+    clientRemoteIce = { sdp: 0, trickled: 0, rejected: 0 };
+    clientPendingIce = [];
+    clientHasWebRtcVideo = false;
+    lastHostStats = null;
+    lastHostDiag = null;
+    clientVideoReceiver = null;
+    smoothingMs = 0;
+    smoothingTroubleAt = [];
+    smoothingLastTroubleAt = 0;
+    rxPrev = { lost: 0, packets: 0, freezes: 0, jbDelay: 0, jbEmitted: 0 };
+    elViewerStats.classList.remove('smoothing');
+    elRemoteVideo.classList.add('hidden');
+    elRemoteCanvas.classList.add('hidden');
     if (clientWs) {
       try {
         clientWs.close();
@@ -2709,6 +2831,8 @@
         notifyRemote ? clientSessionId : undefined
       );
     }
+    clientSessionId = '';
+    elRemoteVideo.onloadeddata = null;
     elRemoteVideo.srcObject = null;
     elRemoteAudio.srcObject = null;
     remoteAudioState = '';
@@ -2725,7 +2849,7 @@
       if (clientWs && clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(JSON.stringify(payload));
       }
-    } else if (clientTransport === 'cloud' && clientTargetDeviceId) {
+    } else if (clientTransport === 'cloud' && clientTargetDeviceId && clientSessionId) {
       swiftdesk.sendClientCloudMessage(clientTargetDeviceId, {
         sessionId: clientSessionId,
         ...payload,
@@ -3156,6 +3280,7 @@
   }
 
   function audioUnavailableReason(): string {
+    if (sessionEstablished && clientConnectionPath === 'relay') return 'Relay chỉ truyền hình ảnh, chuột và bàn phím';
     switch (remoteAudioState) {
       case 'pending':
         return 'Máy đích đang chuẩn bị âm thanh...';
@@ -4739,9 +4864,7 @@
   updateCalm();
 
   // --- Register IPC Listeners from Main Process ---
-  swiftdesk.onStartHostWebRTC((data: any) => {
-    startHostWebRTCSession(data);
-  });
+  swiftdesk.onStartHostWebRTC(startHostSession);
 
   swiftdesk.onSignalFromClient((data: any) => {
     handleHostSignalFromClient(data);

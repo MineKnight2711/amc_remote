@@ -62,6 +62,8 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 
 Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LAN), **Kết nối** (nhập Mã ID/IP, chọn chất lượng 🚀/⚡/⚖/🍃) và **Thiết bị của bạn** (bấm vào thẻ để kết nối 1 chạm, rê chuột vào thẻ để đổi tên/xoá). Cài đặt nằm ở nút **⚙**, mọi giải thích nằm ở nút **?** (Hướng dẫn sử dụng, có ô tìm kiếm); dấu **?** nhỏ trên mỗi khối mở đúng mục liên quan.
 
+- **Đường truyền:** chọn **P2P IPv6** (mặc định) hoặc **Relay** trước khi kết nối, kể cả khi mở một thiết bị đã lưu. P2P cần một đường IPv6 trực tiếp giữa hai máy. SwiftDesk tự chuyển sang Relay nếu đường IPv6 không thiết lập được. Chọn Relay để dùng ngay đường truyền khung hình qua MQTT (Mã ID) hoặc WebSocket (IP LAN).
+
 ### Khi điều khiển Mac từ Windows
 
 - **Ctrl trái** = ⌘ (copy/dán/undo). **Ctrl phải** = Control thật (dừng lệnh Terminal: Ctrl phải + C). Có nút "Dừng lệnh Terminal" trong menu ⌨.
@@ -119,7 +121,7 @@ macOS chỉ chụp được màn hình nhanh bằng tần số quét của nó. 
 - **Cấp lại quyền helper sau khi build lại:** helper ký ad-hoc, mỗi lần `npm run mac:helper` (biên dịch lại) đổi chữ ký → quyền trong "Device Control and Data Access" có thể mất → phải xoá dòng cũ và **thêm + bật lại**. (Hướng giải quyết lâu dài: ký bằng Developer ID để quyền giữ nguyên qua các bản build.)
 - **FileVault:** đang TẮT trên máy này. Nếu bật, sau khi **khởi động lại** sẽ có màn hình mở khoá FileVault TRƯỚC khi hệ thống chạy → không phần mềm nào vào được ở bước đó (dùng `sudo fdesetup authrestart` khi cần restart).
 - **Tắt nguồn hẳn = không vào được từ xa.** Nên dùng Sleep thay vì Shut Down. `sudo bash scripts/mac-loginwindow.sh power` bật tự khởi động lại khi có điện + Wake-on-LAN.
-- **Kết nối P2P thất bại → Relay ~3–6 FPS** (qua MQTT công cộng). Xảy ra khi cả hai mạng đều không có đường trực tiếp (IPv6 / UPnP). Hướng cải thiện: dựng TURN server riêng (coturn).
+- **P2P IPv6 chuyển sang Relay qua Mã ID (~3–6 FPS):** bấm ô FPS/ping để sao chép chẩn đoán. `host6` hoặc `srflx6` cho biết bên đó đã thu được ứng viên IPv6. Trong `signaling`, `sdp6` là số ứng viên IPv6 nhận kèm mô tả kết nối và `trickle6` là số nhận qua gói riêng. `host-mode=confirmed` cho biết máy đích đã xác nhận chế độ kết nối. Nếu đã có ứng viên từ cả hai đầu, ICE vẫn có thể thất bại khi đường mạng chặn lưu lượng trực tiếp.
 - **Hộp thoại UAC và màn hình khoá của Windows** vẫn không điều khiển được kể cả ở Chế độ Admin (chúng chạy trên "secure desktop"). Muốn qua được cần một service quyền SYSTEM giống helper trên Mac — việc để sau.
 - **Alt+Tab** gửi sang Mac ở dạng phím thô (không phải trình chuyển app của macOS là ⌘Tab) — dùng nút trên toolbar để chuyển app.
 - **Bảo mật:** giữ mật khẩu khoá màn hình + KHÔNG bật tự động đăng nhập; socket của helper mở quyền 0666 (chấp nhận được với máy cá nhân, nhưng là điểm cần cân nhắc nếu nhiều người dùng chung máy).

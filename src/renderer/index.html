@@ -143,6 +143,16 @@
                 <option value="low">Tiết kiệm</option>
               </select>
             </div>
+            <div class="connection-path" role="group" aria-label="Đường truyền">
+              <label>
+                <input type="radio" name="connection-path" value="p2p-ipv6" checked />
+                <span>P2P IPv6</span>
+              </label>
+              <label>
+                <input type="radio" name="connection-path" value="relay" id="connect-via-relay" />
+                <span>Relay</span>
+              </label>
+            </div>
             <div id="connect-status-msg" class="connect-status-msg"></div>
           </form>
         </section>
@@ -364,7 +374,7 @@
       <details class="acc" id="guide-troubleshoot">
         <summary><span class="acc-ic"><svg class="ic"><use href="#i-alert" /></svg></span>Khắc phục sự cố</summary>
         <div class="acc-body"><ul>
-          <li><b>Chậm, chỉ vài FPS, chữ "Relay"</b>: hai mạng không nối thẳng được (P2P). Thử mạng khác hoặc dùng IP LAN khi chung mạng.</li>
+          <li><b>Relay</b> dùng đường truyền khung hình có sẵn và thường chậm hơn P2P. Nếu bạn chọn <b>P2P IPv6</b> mà vẫn thấy <b>Relay</b>, kết nối trực tiếp qua IPv6 chưa thành công. Bấm ô FPS/ping để sao chép chẩn đoán.</li>
           <li><b>"Thiết bị không phản hồi"</b>: máy kia chưa mở SwiftDesk, đang tắt/ngủ sâu, hoặc mất mạng.</li>
           <li><b>Chuột/phím đơ ở một cửa sổ</b>: cửa sổ đó chạy quyền Admin, xem <b>Windows: Chế độ Admin</b>.</li>
           <li><b>FPS thấp khi chơi game</b>: giới hạn FPS của game, chọn độ phân giải thấp hơn.</li>

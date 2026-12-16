@@ -52,7 +52,8 @@ interface ClientSession {
   replyTopic?: string;
   remoteIp: string;
   authenticated: boolean;
-  webrtcStarted: boolean;
+  streamStarted: boolean;
+  connectionPath?: 'p2p-ipv6' | 'relay';
   quality: QualityPreset;
   // Viewer-requested max stream resolution (null = native capture size)
   maxResolution: { width: number; height: number } | null;
@@ -208,7 +209,7 @@ export class HostSignalingServer {
           replyTopic: `swiftdesk/v2/client/${sessionId}/in`,
           remoteIp: `ID: ${msg.controllerId || 'Internet P2P'}`,
           authenticated: false,
-          webrtcStarted: false,
+          streamStarted: false,
           quality: msg.quality || 'ultra',
           maxResolution: null,
           controllerId: '',
@@ -519,7 +520,7 @@ export class HostSignalingServer {
       ws,
       remoteIp: rawIp,
       authenticated: false,
-      webrtcStarted: false,
+      streamStarted: false,
       quality: 'ultra',
       maxResolution: null,
       controllerId: '',
@@ -568,12 +569,13 @@ export class HostSignalingServer {
     });
   }
 
-  private triggerHostWebRTCIfNeeded(session: ClientSession): void {
-    if (session.webrtcStarted) return;
-    session.webrtcStarted = true;
+  private triggerHostStreamIfNeeded(session: ClientSession): void {
+    if (session.streamStarted) return;
+    session.streamStarted = true;
+    const audioCapable = session.connectionPath !== 'relay' && session.audioCapable === true;
     console.log(
-      `[SignalingServer] Starting WebRTC for ${session.sessionId} (${session.transport}, ` +
-        `sound: ${session.audioCapable ? (session.audioOn !== false ? 'yes' : 'muted') : 'viewer cannot play it'})`
+      `[SignalingServer] Starting ${session.connectionPath ?? 'WebRTC'} for ${session.sessionId} (${session.transport}, ` +
+        `sound: ${audioCapable ? (session.audioOn !== false ? 'yes' : 'muted') : 'unavailable'})`
     );
     this.notifyRenderer('host:start-webrtc', {
       sessionId: session.sessionId,
@@ -581,8 +583,8 @@ export class HostSignalingServer {
       displayId: session.primaryDisplayId,
       quality: session.quality,
       maxResolution: session.maxResolution,
-      transport: session.transport,
-      audio: session.audioCapable === true,
+      connectionPath: session.connectionPath,
+      audio: audioCapable,
       audioOn: session.audioOn !== false,
     });
   }
@@ -665,6 +667,9 @@ export class HostSignalingServer {
       session.platform = platform;
       session.authMethod = authMethod;
       session.quality = quality;
+      if (msg.connectionPath === 'p2p-ipv6' || msg.connectionPath === 'relay') {
+        session.connectionPath = msg.connectionPath;
+      }
       session.primarySourceId = primaryDisplay?.id;
       session.primaryDisplayId = primaryDisplay?.displayId;
       session.connectedAt = Date.now();
@@ -676,6 +681,7 @@ export class HostSignalingServer {
       this.sendToSession(session, {
         type: 'auth-success',
         sessionId: session.sessionId,
+        connectionPath: session.connectionPath,
         trustToken: issuedTrustToken,
         hostInfo: {
           deviceId: cfg.deviceId,
@@ -690,10 +696,15 @@ export class HostSignalingServer {
 
       this.notifySessionsUpdated();
 
+      if (session.connectionPath === 'relay') {
+        this.triggerHostStreamIfNeeded(session);
+        return;
+      }
+
       // Safety fallback if client-webrtc-ready takes > 600ms
       setTimeout(() => {
         if (this.sessions.has(session.sessionId)) {
-          this.triggerHostWebRTCIfNeeded(session);
+          this.triggerHostStreamIfNeeded(session);
         }
       }, 600);
       return;
@@ -706,7 +717,7 @@ export class HostSignalingServer {
     if (msg.type === 'client-webrtc-ready') {
       if (msg.audio === true) session.audioCapable = true;
       if (msg.audioOn !== undefined) session.audioOn = msg.audioOn !== false;
-      this.triggerHostWebRTCIfNeeded(session);
+      this.triggerHostStreamIfNeeded(session);
       return;
     }
 
