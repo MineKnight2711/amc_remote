@@ -1005,7 +1005,7 @@
     } catch (err) {
       if (profile.fps <= 60) throw err;
       // A capturer that refuses the high frame rate still streams, at 60
-      console.warn(`[HostWebRTC] ${profile.fps} FPS capture refused, using 60:`, err);
+      console.warn(`[HostWebRTC] ${profile.fps} FPS capture refused, using 60: ${errorText(err)}`);
       return await capture(60);
     }
   }
@@ -1497,12 +1497,14 @@
     const startup = new AbortController();
     startingHostSessions.set(sessionId, startup);
 
+    let step = 'screen capture'; // where it failed, for the log
     try {
       const stream = await captureDisplayStream(sourceId, quality);
       if (startup.signal.aborted) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      step = 'peer connection';
       const ipv6Only = data.connectionPath === 'p2p-ipv6';
       const pc = data.connectionPath === 'relay' ? null : new RTCPeerConnection(RTC_CONFIG);
 
@@ -1742,6 +1744,7 @@
         }
       };
 
+      step = 'offer';
       const offer = await pc.createOffer({
         offerToReceiveAudio: false,
         offerToReceiveVideo: false,
@@ -1758,11 +1761,22 @@
     } catch (err) {
       if (!startup.signal.aborted) {
         cleanupHostSession(sessionId);
-        console.error('[HostWebRTC] Failed to start the stream:', err);
+        // The log file only gets the message text: a DOMException object alone shows as "[object DOMException]"
+        console.error(`[HostWebRTC] ${sessionId} could not start (${step}, source ${sourceId}, ${quality}): ${errorText(err)}`);
+        // Tell the viewer, which otherwise waits on "Đang thiết lập..." forever
+        swiftdesk.sendSignalToClient(sessionId, { type: 'stream-error', step, error: errorText(err) });
       }
     } finally {
       if (startingHostSessions.get(sessionId) === startup) startingHostSessions.delete(sessionId);
     }
+  }
+
+  function errorText(err: unknown): string {
+    if (err && typeof err === 'object' && 'name' in err && 'message' in err) {
+      const e = err as { name: string; message: string; constraint?: string };
+      return `${e.name}: ${e.message}${e.constraint ? ` (constraint ${e.constraint})` : ''}`;
+    }
+    return String(err);
   }
 
   /** Captures the source again with the peer's current quality and swaps it into the running stream. */
@@ -2383,6 +2397,20 @@
         if (pc !== clientPc) return;
         console.error('[ClientViewer] WebRTC offer/answer failed:', err);
         requestFrameRelayNow();
+      }
+    } else if (msg.type === 'stream-error') {
+      // The host couldn't start the picture (e.g. a Mac that lost its Screen Recording permission)
+      const error = String(msg.error || '').slice(0, 200);
+      console.warn(`[ClientViewer] Host could not start the stream (${msg.step || '?'}): ${error}`);
+      if (!clientHasWebRtcVideo && msg.step === 'screen capture') {
+        elViewerLoadingText.textContent =
+          activeRemotePlatform === 'darwin'
+            ? 'Máy Mac không chụp được màn hình. Trên Mac: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → ' +
+              'Ghi màn hình & âm thanh hệ thống, tắt rồi bật lại SwiftDesk (hoặc xoá bằng nút − rồi thêm lại), ' +
+              `sau đó mở lại SwiftDesk. (${error})`
+            : `Máy đích không chụp được màn hình: ${error}`;
+      } else if (!clientHasWebRtcVideo) {
+        elViewerLoadingText.textContent = `Máy đích không mở được đường truyền: ${error}`;
       }
     } else if (msg.type === 'audio-state') {
       const was = remoteAudioState;

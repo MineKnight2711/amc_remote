@@ -4,9 +4,9 @@ const { execSync, spawn } = require('child_process');
 
 const rootDir = path.join(__dirname, '..');
 
-// Electron 42+ downloads its binary the first time it is asked for, not at `npm install`. The build
-// (copy-assets.js) normally fetched it already; if that failed, Electron's own downloader runs here,
-// before the admin task or the macOS bundle below use node_modules/electron/dist directly
+// Resolve the Electron binary before the admin task or the macOS bundle below use
+// node_modules/electron/dist directly. `npm install` (and the build's copy-assets.js, if that failed)
+// downloads it; this throws a clear error if it is still missing. (Electron 42+ would download it here.)
 const electronBinary = require('electron');
 
 if (process.platform !== 'darwin') {

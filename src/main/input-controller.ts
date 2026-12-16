@@ -179,8 +179,9 @@ export class InputController {
   // Windows: when set, input is injected by the separate input service process instead of this one
   private remoteInjector: ((msg: InputServiceMessage) => void) | null = null;
 
-  // Electron 44+ writes the clipboard asynchronously. Input handled here that arrives meanwhile (the
-  // viewer's Ctrl+V right after its clipboard) waits for the write, so it pastes the new text.
+  // Clipboard writes are awaited (Electron 44+ makes them asynchronous; 36, used now, finishes at once).
+  // Input handled here that arrives meanwhile (the viewer's Ctrl+V right after its clipboard) waits for
+  // the write, so it pastes the new text.
   private clipboardWrite: Promise<void> | null = null;
   private afterClipboard: Array<{ event: RemoteInputEvent; allowClipboard: boolean }> = [];
 

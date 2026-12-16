@@ -44,14 +44,22 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Electron version: stay on 36 (Chromium 136). From Electron 37 (Chromium 138), screen capture on
+// Windows 11 24H2 and later always goes through Windows Graphics Capture: Chromium decides it from the
+// Windows version alone (IsWgcEnabledForScreenCapture), and no switch turns it off (AllowWgcScreenCapturer
+// no longer does, checked in 156). WGC refuses an elevated process (CreateForMonitor E_ACCESSDENIED,
+// 0x80070005), so "Chế độ Admin" got no picture at all on Electron 45: every viewer stayed on "Đang thiết
+// lập...". 36 still captures with the classic DXGI / GDI capturers, elevated or not, and has the same
+// hardware H.264 encoder below. See also electron/electron#55088.
 // Windows: hardware video encoding (NVIDIA NVENC / Intel Quick Sync / AMD through Media Foundation) only
-// shows up with the GPU process unsandboxed: in Electron 45 with the sandbox on, WebRTC and WebCodecs
-// list no hardware encoder at all, so streams are encoded in software, on the CPU the game needs. Measured
-// on the Legion (i9-14900HX + RTX 5070), 1080p60 at 40 Mbps: H.264 on Quick Sync 4.9 ms/frame vs VP8
-// ~10 ms, 1080p120 holds at 4.4 ms, and the whole loop takes ~1.6% of the CPU instead of ~8.4%. Chromium
-// then also encodes VP9 on the GPU when it has a VP9 encoder (Intel: Balanced / Low). The trade-off: the
-// GPU process (which also decodes video received from a host) runs without the sandbox's extra layer.
-// Set SWIFTDESK_GPU_SANDBOX=1 to keep it (software encoding again).
+// shows up with the GPU process unsandboxed: with the sandbox on, WebRTC and WebCodecs list no hardware
+// encoder at all, so streams are encoded in software, on the CPU the game needs. Measured on the Legion
+// (i9-14900HX + RTX 5070), 1080p60 at 40 Mbps: H.264 on Quick Sync 4.9 ms/frame vs VP8 ~10 ms,
+// 1080p120 holds at 4.4 ms, and the whole loop takes ~1.6% of the CPU instead of ~8.4% (Electron 45;
+// alternating 36 / 45 runs gave the same 60 FPS and encode time within 0.5 ms, QP ~3 higher on 36).
+// Chromium then also encodes VP9 on the GPU when it has a VP9 encoder (Intel: Balanced / Low). The
+// trade-off: the GPU process (which also decodes video received from a host) runs without the sandbox's
+// extra layer. Set SWIFTDESK_GPU_SANDBOX=1 to keep it (software encoding again).
 if (process.platform === 'win32' && process.env.SWIFTDESK_GPU_SANDBOX !== '1') {
   app.commandLine.appendSwitch('disable-gpu-sandbox');
 }

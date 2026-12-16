@@ -61,7 +61,7 @@ export function noteClipboardFromRemote(text: string): void {
   lastExchangedText = text;
 }
 
-// Electron 44+: clipboard reads and writes are asynchronous
+// Clipboard calls are awaited: Electron 44+ makes them asynchronous (36, used now, returns at once)
 async function readTextSafe(): Promise<string> {
   try {
     return (await clipboard.readText()) || '';
