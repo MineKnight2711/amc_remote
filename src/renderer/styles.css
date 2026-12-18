@@ -53,15 +53,10 @@
   --accent-red: #f87171;
   --radius-md: var(--r-sm);
 
-  /* App-drawn title bar. Windows/Linux: native caption buttons overlay its right end — Chromium tells
-     how much via env(titlebar-area-*). macOS: traffic lights at its left (body.os-darwin). */
+  /* The window controls overlay reports the title area excluding native buttons on either side. */
   --titlebar-h: 48px;
   --wco-left: env(titlebar-area-x, 0px);
   --wco-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
-}
-
-body.os-darwin {
-  --wco-left: 74px;
 }
 
 * {

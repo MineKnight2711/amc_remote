@@ -5121,7 +5121,6 @@
     const boot = await swiftdesk.getBootstrap();
     currentConfig = boot.config;
     currentPlatform = boot.platform;
-    document.body.classList.add(`os-${boot.platform}`); // title-bar padding for the native window controls
     applyToolbarDock();
     localNetworks = boot.networks || [];
     captureAvailable = await swiftdesk.isCaptureAvailable().catch(() => false);

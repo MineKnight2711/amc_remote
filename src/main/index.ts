@@ -364,10 +364,15 @@ function showMainWindow(): void {
 // it; macOS keeps its traffic lights inset in it. The renderer changes the bar height per layout.
 const TITLEBAR_HEIGHT = 48;
 const TITLEBAR_SYMBOL_COLOR = '#cbd5f5';
+const appIconPath = path.join(__dirname, '..', 'renderer', 'app-icon.png');
 
 function titleBarOptions(): Electron.BrowserWindowConstructorOptions {
   if (process.platform === 'darwin') {
-    return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: (TITLEBAR_HEIGHT - 16) / 2 } };
+    return {
+      titleBarStyle: 'hiddenInset',
+      titleBarOverlay: true,
+      trafficLightPosition: { x: 18, y: (TITLEBAR_HEIGHT - 16) / 2 },
+    };
   }
   return {
     titleBarStyle: 'hidden',
@@ -396,7 +401,7 @@ function createMainWindow(): void {
     minWidth: 940,
     minHeight: 620,
     title: 'FalconDesk Remote Desktop',
-    icon: path.join(__dirname, '..', 'renderer', 'app-icon.png'),
+    icon: appIconPath,
     backgroundColor: '#070a14',
     autoHideMenuBar: true,
     ...titleBarOptions(),
@@ -590,17 +595,15 @@ function registerIpcHandlers(): void {
     ipv6Bridge.releaseOwner(owner);
   });
 
-  ipcMain.handle('app:get-bootstrap', async () => {
+  ipcMain.handle('app:get-bootstrap', () => {
     const cfg = store.get();
     const nets = getLocalNetworkInterfaces();
-    const displays = await signalingServer.getDisplaySources();
     const macPermissions = inputController.checkMacPermissions(false);
 
     return {
       config: cfg,
       platform: process.platform,
       networks: nets,
-      displays,
       activeSessions: signalingServer.getActiveSessions(),
       macPermissions,
       cloudOnline: signalingServer.isCloudOnline(),
@@ -911,6 +914,8 @@ app.whenReady().then(async () => {
       return;
     }
     console.log(`[Main] Login-window mode (before login), config: ${configFileArg || '(default)'}`);
+  } else {
+    app.dock?.setIcon(appIconPath);
   }
 
   powerSaveId = powerSaveBlocker.start('prevent-app-suspension');
