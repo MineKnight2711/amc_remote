@@ -116,6 +116,13 @@ const api = {
     ipcRenderer.invoke('nat:map-udp', { owner, ip, port }),
   releaseUdpMappings: (owner: string) => ipcRenderer.send('nat:release', owner),
 
+  // Global IPv6 UDP bridge fallback when Chromium misses global IPv6 (kMaxIPv6Networks=5 on Windows)
+  ensureIpv6Bridge: (owner: string, localIp: string, localPort: number) =>
+    ipcRenderer.invoke('ipv6:ensure-bridge', { owner, localIp, localPort }),
+  mapRemoteIpv6: (owner: string, remoteIp: string, remotePort: number) =>
+    ipcRenderer.invoke('ipv6:map-remote', { owner, remoteIp, remotePort }),
+  releaseIpv6Bridge: (owner: string) => ipcRenderer.send('ipv6:release', owner),
+
   // Client Cloud ID Session IPC
   startClientCloudSession: (sessionId: string) =>
     ipcRenderer.send('client:start-cloud-session', sessionId),

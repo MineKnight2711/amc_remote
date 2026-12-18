@@ -22,6 +22,7 @@ import { InputController } from './input-controller';
 import { HostSignalingServer, isDeviceIdFormat } from './signaling-server';
 import { TrayManager } from './tray';
 import { UpnpPortMapper } from './upnp';
+import { GlobalIpv6Bridge } from './ipv6-bridge';
 import { KeyboardCapture } from './keyboard-capture';
 import { HostClipboardWatcher, clipboardChangeToken } from './clipboard-watch';
 import { initFileLogger, writeLine } from './logger';
@@ -90,6 +91,7 @@ let signalingServer: HostSignalingServer;
 let trayManager: TrayManager;
 let powerSaveId: number | null = null;
 const upnpMapper = new UpnpPortMapper();
+const ipv6Bridge = new GlobalIpv6Bridge();
 
 // Windows keyboard pass-through state. Capture suppresses keys only when all three hold, so the user
 // can always release by clicking another window (the mouse is never captured).
@@ -553,6 +555,23 @@ function registerIpcHandlers(): void {
     upnpMapper.releaseOwner(owner).catch(() => {});
   });
 
+  // Global IPv6 UDP bridge when Chromium hits kMaxIPv6Networks=5 on Windows (ULA/Teredo hiding 2xxx::)
+  ipcMain.handle(
+    'ipv6:ensure-bridge',
+    (_event, data: { owner: string; localIp: string; localPort: number }) => {
+      return ipv6Bridge.ensureBridge(data.owner, data.localIp, data.localPort).catch(() => null);
+    }
+  );
+  ipcMain.handle(
+    'ipv6:map-remote',
+    (_event, data: { owner: string; remoteIp: string; remotePort: number }) => {
+      return ipv6Bridge.mapRemote(data.owner, data.remoteIp, data.remotePort).catch(() => null);
+    }
+  );
+  ipcMain.on('ipv6:release', (_event, owner: string) => {
+    ipv6Bridge.releaseOwner(owner);
+  });
+
   ipcMain.handle('app:get-bootstrap', async () => {
     const cfg = store.get();
     const nets = getLocalNetworkInterfaces();
@@ -987,6 +1006,7 @@ app.on('before-quit', (e) => {
   const cleanup = Promise.all([
     signalingServer?.stop(),
     upnpMapper.releaseAll(),
+    Promise.resolve(ipv6Bridge.releaseAll()),
     virtualDisplay?.stopNow(),
     imePauser?.pausedNames() ? imePauser.restore() : null, // started detached: they outlive this process
   ]);

@@ -3,7 +3,7 @@
 (() => {
   // ultimate: 120 FPS / lowest latency (≤1080p, needs a strong link); ultra: sharpest at 60 FPS
   type Quality = 'ultimate' | 'ultra' | 'balanced' | 'low';
-  type ConnectionPath = 'p2p-ipv6' | 'relay';
+  type ConnectionPath = 'p2p' | 'p2p-ipv6' | 'relay';
   const QUALITIES: readonly Quality[] = ['ultimate', 'ultra', 'balanced', 'low'];
   const QUALITY_LABEL: Record<Quality, string> = {
     ultimate: 'Ultimate · 120 FPS, độ trễ thấp nhất',
@@ -91,6 +91,7 @@
     sessionId: string;
     pc: RTCPeerConnection | null;
     ipv6Only: boolean;
+    ipv6Bridge: Ipv6BridgeController | null;
     stream: MediaStream | null;
     videoSender: RTCRtpSender | null;
     fastChannel: RTCDataChannel | null;
@@ -131,11 +132,13 @@
 
   // Client Viewer State (when this computer controls a remote machine)
   let clientTransport: 'ws' | 'cloud' = 'cloud';
-  let clientConnectionPath: ConnectionPath = 'p2p-ipv6';
+  let clientConnectionPath: ConnectionPath = 'p2p';
   let clientSessionId = '';
   let clientTargetDeviceId = '';
   let clientWs: WebSocket | null = null;
   let clientPc: RTCPeerConnection | null = null;
+  let clientIpv6Bridge: Ipv6BridgeController | null = null;
+  let clientNatOwner = '';
   let clientFastChannel: RTCDataChannel | null = null;
   let clientReliableChannel: RTCDataChannel | null = null;
   let clientPendingIce: RTCIceCandidateInit[] = [];
@@ -315,6 +318,32 @@
     return !!address?.includes(':') && !address.startsWith('::ffff:') && fields[7] !== 'relay';
   }
 
+  function isGlobalUnicastIpv6(rawIp: string): boolean {
+    const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+    if (!ip.includes(':') || ip.startsWith('::ffff:')) return false;
+    const first = parseInt(ip.split(':')[0] || '0', 16);
+    if (Number.isNaN(first) || first < 0x2000 || first > 0x3fff) return false;
+    if (first === 0x2002) return false;
+    if (first === 0x2001) {
+      const second = ip.split(':')[1] || '';
+      if (second === '' || second === '0' || second === '0000' || second === 'db8' || second === '0db8') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function parseUdpGlobalIpv6Candidate(candidateLine: string): { ip: string; port: number } | null {
+    const clean = candidateLine.trim().replace(/^a=/, '');
+    const fields = clean.split(/\s+/);
+    if (fields.length < 8) return null;
+    if (fields[2]?.toLowerCase() !== 'udp' || fields[7] === 'relay') return null;
+    const ip = fields[4]?.replace(/^\[|\]$/g, '') || '';
+    const port = parseInt(fields[5] || '0', 10);
+    if (!port || !isGlobalUnicastIpv6(ip)) return null;
+    return { ip, port };
+  }
+
   function filterIpv6Sdp(sdp: string): string {
     // Candidates can also be embedded in SDP if gathering has already started.
     return sdp.split(/\r?\n/)
@@ -322,9 +351,134 @@
       .join('\r\n');
   }
 
-  /** Send gathered candidates with the initial SDP so losing a trickle message cannot strand ICE. */
-  async function collectInitialIpv6Sdp(
+  interface Ipv6BridgeController {
+    onLocalCandidate(cand: RTCIceCandidate): void;
+    onRemoteSdp(sdp: string): void;
+    onRemoteCandidate(candLine: string): void;
+    activateIfNeeded(): Promise<void>;
+    dispose(): void;
+  }
+
+  /**
+   * Works around Chromium's hardcoded kMaxIPv6Networks=5 limit on Windows: when ULA (fd00::),
+   * VPN (fdfd::), and Teredo (2001:0::) fill all 5 IPv6 slots, Chromium never binds the machine's
+   * real ISP Global IPv6 (e.g. 2405:...). This controller opens a transparent UDPv6 bridge in the
+   * main process between Chromium's local ULA UDPv6 host socket and the real Global IPv6 address.
+   */
+  function createIpv6BridgeController(
+    owner: string,
     pc: RTCPeerConnection,
+    sendToPeer: (cand: RTCIceCandidateInit) => void
+  ): Ipv6BridgeController {
+    let disposed = false;
+    let sawGlobalIpv6Host = false;
+    let fallbackLocal: {
+      ip: string;
+      port: number;
+      sdpMid: string | null;
+      sdpMLineIndex: number | null;
+      usernameFragment: string | null;
+    } | null = null;
+    let bridgeActivated = false;
+    let bridgeActive = false;
+    const remoteTargets = new Map<string, { ip: string; port: number }>();
+    const mappedRemotes = new Set<string>();
+
+    const mapOneRemote = async (ip: string, port: number) => {
+      if (disposed || !bridgeActive) return;
+      const key = `${ip.toLowerCase()}|${port}`;
+      if (mappedRemotes.has(key)) return;
+      mappedRemotes.add(key);
+      const mapped: { proxyIp: string; proxyPort: number } | null = await swiftdesk
+        .mapRemoteIpv6(owner, ip, port)
+        .catch(() => null);
+      if (disposed || !mapped || pc.signalingState === 'closed') return;
+      const foundation = String(Math.floor(Math.random() * 1e9));
+      const priority = 126 * 2 ** 24 + 65535 * 2 ** 8 + 255;
+      try {
+        await pc.addIceCandidate({
+          candidate: `candidate:${foundation} 1 udp ${priority} ${mapped.proxyIp} ${mapped.proxyPort} typ host generation 0`,
+          sdpMLineIndex: 0,
+        });
+      } catch {}
+    };
+
+    const activateIfNeeded = async () => {
+      if (disposed || bridgeActivated || sawGlobalIpv6Host || !fallbackLocal) return;
+      bridgeActivated = true;
+      const res: { globalIp: string; globalPort: number } | null = await swiftdesk
+        .ensureIpv6Bridge(owner, fallbackLocal.ip, fallbackLocal.port)
+        .catch(() => null);
+      if (disposed || !res || pc.signalingState === 'closed') return;
+      bridgeActive = true;
+      const foundation = String(Math.floor(Math.random() * 1e9));
+      const priority = 126 * 2 ** 24 + 65535 * 2 ** 8 + 255;
+      sendToPeer({
+        candidate: `candidate:${foundation} 1 udp ${priority} ${res.globalIp} ${res.globalPort} typ host generation 0`,
+        sdpMid: fallbackLocal.sdpMid,
+        sdpMLineIndex: fallbackLocal.sdpMLineIndex ?? 0,
+        usernameFragment: fallbackLocal.usernameFragment,
+      });
+      for (const t of remoteTargets.values()) {
+        void mapOneRemote(t.ip, t.port);
+      }
+    };
+
+    return {
+      onLocalCandidate(cand: RTCIceCandidate) {
+        if (disposed || cand.type !== 'host' || cand.protocol !== 'udp' || !cand.address || !cand.port) return;
+        const addr = cand.address.replace(/^\[|\]$/g, '');
+        if (!addr.includes(':')) return;
+        if (isGlobalUnicastIpv6(addr)) {
+          sawGlobalIpv6Host = true;
+          return;
+        }
+        const isUla = addr.toLowerCase().startsWith('fd') || addr.toLowerCase().startsWith('fc');
+        if (!fallbackLocal || (isUla && !fallbackLocal.ip.toLowerCase().startsWith('fd'))) {
+          fallbackLocal = {
+            ip: addr,
+            port: cand.port,
+            sdpMid: cand.sdpMid,
+            sdpMLineIndex: cand.sdpMLineIndex,
+            usernameFragment: cand.usernameFragment,
+          };
+        }
+      },
+      onRemoteSdp(sdp: string) {
+        for (const line of sdp.split(/\r?\n/)) {
+          if (!line.startsWith('a=candidate:')) continue;
+          const parsed = parseUdpGlobalIpv6Candidate(line);
+          if (!parsed) continue;
+          const key = `${parsed.ip.toLowerCase()}|${parsed.port}`;
+          if (!remoteTargets.has(key)) {
+            remoteTargets.set(key, parsed);
+            if (bridgeActive) void mapOneRemote(parsed.ip, parsed.port);
+          }
+        }
+      },
+      onRemoteCandidate(candLine: string) {
+        const parsed = parseUdpGlobalIpv6Candidate(candLine);
+        if (!parsed) return;
+        const key = `${parsed.ip.toLowerCase()}|${parsed.port}`;
+        if (!remoteTargets.has(key)) {
+          remoteTargets.set(key, parsed);
+          if (bridgeActive) void mapOneRemote(parsed.ip, parsed.port);
+        }
+      },
+      activateIfNeeded,
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        bridgeActive = false;
+        swiftdesk.releaseIpv6Bridge(owner);
+      },
+    };
+  }
+
+  /** Send gathered candidates with the initial SDP so losing a trickle message cannot strand ICE. */
+  async function collectInitialSdp(
+    pc: RTCPeerConnection,
+    ipv6Only: boolean,
     sendLateCandidate: (candidate: RTCIceCandidateInit) => void
   ): Promise<RTCSessionDescriptionInit | null> {
     if (pc.iceGatheringState !== 'complete') {
@@ -341,12 +495,14 @@
         pc.addEventListener('icegatheringstatechange', onGatheringChange);
       });
     }
-    const description = toPlainSdp(pc.localDescription, true);
+    const description = toPlainSdp(pc.localDescription, ipv6Only);
     if (!description?.sdp || pc.iceGatheringState === 'complete') return description;
 
-    const bundledCandidates = new Set(description.sdp.split('\r\n').filter((line) => line.startsWith('a=candidate:')));
+    const bundledCandidates = new Set(description.sdp.split(/\r?\n/).filter((line) => line.startsWith('a=candidate:')));
     pc.addEventListener('icecandidate', ({ candidate }) => {
-      if (candidate && isDirectIpv6Candidate(candidate.candidate) && !bundledCandidates.has(`a=${candidate.candidate}`)) {
+      if (!candidate) return;
+      if (ipv6Only && !isDirectIpv6Candidate(candidate.candidate)) return;
+      if (!bundledCandidates.has(`a=${candidate.candidate}`)) {
         sendLateCandidate(candidate.toJSON());
       }
     });
@@ -1523,13 +1679,15 @@
       const sendIce = (candidate: RTCIceCandidateInit) => {
         if (hostPeers.get(sessionId)?.pc === pc) swiftdesk.sendSignalToClient(sessionId, { type: 'webrtc-ice', candidate });
       };
+      const ipv6Bridge = pc ? createIpv6BridgeController(`host:${sessionId}`, pc, sendIce) : null;
       if (pc) {
         pc.ondatachannel = (event) => bindHostDataChannel(event.channel, sessionId);
         pc.onicecandidate = ({ candidate }) => {
-          if (!candidate || (ipv6Only && !isDirectIpv6Candidate(candidate.candidate))) return;
+          if (!candidate) return;
+          ipv6Bridge?.onLocalCandidate(candidate);
+          if (ipv6Only && !isDirectIpv6Candidate(candidate.candidate)) return;
           gatheredKinds.add(`${candidate.type}${String(candidate.address || '').includes(':') ? '6' : '4'}`);
           if (!ipv6Only) {
-            sendIce(candidate.toJSON());
             void advertiseUpnpCandidate(`host:${sessionId}`, candidate, sendIce);
           }
         };
@@ -1546,6 +1704,7 @@
         sessionId,
         pc,
         ipv6Only,
+        ipv6Bridge,
         stream,
         videoSender,
         fastChannel,
@@ -1750,7 +1909,7 @@
         offerToReceiveVideo: false,
       });
       await pc.setLocalDescription(offer);
-      const sdp = ipv6Only ? await collectInitialIpv6Sdp(pc, sendIce) : toPlainSdp(pc.localDescription, false);
+      const sdp = await collectInitialSdp(pc, ipv6Only, sendIce);
       if (startup.signal.aborted) return;
 
       swiftdesk.sendSignalToClient(sessionId, {
@@ -1758,6 +1917,7 @@
         sdp,
         displayId,
       });
+      void ipv6Bridge?.activateIfNeeded();
     } catch (err) {
       if (!startup.signal.aborted) {
         cleanupHostSession(sessionId);
@@ -1846,9 +2006,11 @@
         return;
       }
       try {
+        const answerSdp = peer.ipv6Only ? filterIpv6Sdp(msg.sdp.sdp) : msg.sdp.sdp;
+        peer.ipv6Bridge?.onRemoteSdp(answerSdp);
         await peer.pc.setRemoteDescription({
           type: msg.sdp.type,
-          sdp: boostSdpVideoBitrate(peer.ipv6Only ? filterIpv6Sdp(msg.sdp.sdp) : msg.sdp.sdp, peer.quality),
+          sdp: boostSdpVideoBitrate(answerSdp, peer.quality),
         });
       } catch (err) {
         console.error('[HostWebRTC] setRemoteDescription(answer) failed:', err);
@@ -1859,6 +2021,7 @@
       await Promise.all(peer.pendingIce.splice(0).map((candidate) => pc.addIceCandidate(candidate).catch(() => {})));
     } else if (msg.type === 'webrtc-ice' && peer.pc && msg.candidate) {
       if (peer.ipv6Only && !isDirectIpv6Candidate(msg.candidate.candidate || '')) return;
+      peer.ipv6Bridge?.onRemoteCandidate(msg.candidate.candidate || '');
       if (!peer.remoteDescSet) {
         peer.pendingIce.push(msg.candidate);
       } else {
@@ -1930,6 +2093,8 @@
       peer.statsTimer = null;
     }
     swiftdesk.releaseUdpMappings(`host:${sessionId}`);
+    peer.ipv6Bridge?.dispose();
+    peer.ipv6Bridge = null;
     if (peer.stream) {
       peer.stream.getTracks().forEach((t) => t.stop());
     }
@@ -2018,7 +2183,7 @@
   }
 
   function selectedConnectionPath(): ConnectionPath {
-    return elConnectViaRelay.checked ? 'relay' : 'p2p-ipv6';
+    return elConnectViaRelay.checked ? 'relay' : 'p2p';
   }
 
   function connectViaCloudId(
@@ -2085,7 +2250,7 @@
       connectionPath: path,
       // This viewer plays the host's sound. Said here, not only in client-webrtc-ready: over the broker
       // that one can arrive after the host has already started the stream (without sound)
-      audio: path === 'p2p-ipv6',
+      audio: path !== 'relay',
       audioOn: viewerAudioOn(),
     };
     void getViewerDisplay().then((viewerDisplay) => {
@@ -2167,7 +2332,7 @@
           quality: clientQuality,
           connectionPath: path,
           viewerDisplay,
-          audio: path === 'p2p-ipv6', // see connectViaCloudId
+          audio: path !== 'relay', // see connectViaCloudId
           audioOn: viewerAudioOn(),
         })
       );
@@ -2324,7 +2489,7 @@
       openViewerOverlay(hostInfo, msg.displays || [], clientQuality);
       // Before client-webrtc-ready, so the host applies it from the very first frame
       sendResolutionToHost();
-      if (clientConnectionPath === 'p2p-ipv6') {
+      if (clientConnectionPath !== 'relay') {
         if (!clientPc) setupClientWebRTC();
         // audio: this viewer plays the host's sound (an older one would show it as the picture)
         sendClientSignaling({ type: 'client-webrtc-ready', audio: true, audioOn: viewerAudioOn() });
@@ -2375,24 +2540,29 @@
       }
       try {
         const isInitialOffer = !clientRemoteDescSet;
-        const remoteSdp = filterIpv6Sdp(msg.sdp.sdp);
+        const ipv6Only = clientConnectionPath === 'p2p-ipv6';
+        const rawOfferSdp = String(msg.sdp.sdp || '');
+        const remoteSdp = ipv6Only ? filterIpv6Sdp(rawOfferSdp) : rawOfferSdp;
+        clientIpv6Bridge?.onRemoteSdp(remoteSdp);
         await pc.setRemoteDescription({ type: msg.sdp.type, sdp: remoteSdp });
         if (pc !== clientPc) return;
         clientRemoteDescSet = true;
-        clientRemoteIce.sdp = remoteSdp.split('\r\n').filter((line) => line.startsWith('a=candidate:')).length;
+        clientRemoteIce.sdp = remoteSdp.split(/\r?\n/).filter((line: string) => line.startsWith('a=candidate:')).length;
 
         // Flush any ICE candidates that arrived before setRemoteDescription
         await Promise.all(clientPendingIce.splice(0).map((candidate) => addViewerIceCandidate(pc, candidate)));
 
         const answer = await pc.createAnswer();
         await pc.setLocalDescription({ type: 'answer', sdp: stereoOpusSdp(answer.sdp || '') });
+        const sendViewerIce = (candidate: RTCIceCandidateInit) => {
+          if (pc === clientPc) sendClientSignaling({ type: 'webrtc-ice', candidate });
+        };
         const sdp = isInitialOffer
-          ? await collectInitialIpv6Sdp(pc, (candidate) => {
-              if (pc === clientPc) sendClientSignaling({ type: 'webrtc-ice', candidate });
-            })
-          : toPlainSdp(pc.localDescription, true);
+          ? await collectInitialSdp(pc, ipv6Only, sendViewerIce)
+          : toPlainSdp(pc.localDescription, ipv6Only);
         if (pc !== clientPc) return;
         sendClientSignaling({ type: 'webrtc-answer', sdp });
+        if (isInitialOffer) void clientIpv6Bridge?.activateIfNeeded();
       } catch (err) {
         if (pc !== clientPc) return;
         console.error('[ClientViewer] WebRTC offer/answer failed:', err);
@@ -2418,7 +2588,9 @@
       renderAudioButton();
       if (remoteAudioState === 'off' && was === 'on') showToast(audioUnavailableReason(), 'info');
     } else if (msg.type === 'webrtc-ice' && msg.candidate) {
-      if (clientConnectionPath === 'relay' || !isDirectIpv6Candidate(msg.candidate.candidate || '')) return;
+      if (clientConnectionPath === 'relay') return;
+      if (clientConnectionPath === 'p2p-ipv6' && !isDirectIpv6Candidate(msg.candidate.candidate || '')) return;
+      clientIpv6Bridge?.onRemoteCandidate(msg.candidate.candidate || '');
       clientRemoteIce.trickled++;
       if (!clientPc || !clientRemoteDescSet) {
         clientPendingIce.push(msg.candidate);
@@ -2477,6 +2649,20 @@
   function setupClientWebRTC(): void {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     clientPc = pc;
+    clientNatOwner = `viewer:${clientSessionId || generateUuid()}`;
+    const sendViewerIce = (candidate: RTCIceCandidateInit) => {
+      if (pc === clientPc) sendClientSignaling({ type: 'webrtc-ice', candidate });
+    };
+    clientIpv6Bridge?.dispose();
+    clientIpv6Bridge = createIpv6BridgeController(clientNatOwner, pc, sendViewerIce);
+
+    pc.onicecandidate = ({ candidate }) => {
+      if (!candidate || pc !== clientPc) return;
+      clientIpv6Bridge?.onLocalCandidate(candidate);
+      if (clientConnectionPath !== 'p2p-ipv6') {
+        void advertiseUpnpCandidate(clientNatOwner, candidate, sendViewerIce);
+      }
+    };
 
     // Receive DataChannels created by Host
     pc.ondatachannel = (ev) => {
@@ -2552,7 +2738,7 @@
       clientWebRtcFallbackTimer = null;
     }
     if (!elViewerOverlay.classList.contains('hidden')) {
-      if (clientConnectionPath === 'p2p-ipv6' && clientPc && !elViewerLoading.classList.contains('hidden')) {
+      if (clientConnectionPath !== 'relay' && clientPc && !elViewerLoading.classList.contains('hidden')) {
         elViewerLoadingText.textContent = 'Đang chuyển sang Relay...';
         const pc = clientPc;
         void pc.getStats().then((reports) => {
@@ -2561,7 +2747,7 @@
           reports.forEach((report) => stats.set(report.id, report));
           const host = lastHostDiag?.localCands || 'unknown';
           console.log(
-            `[ClientViewer] IPv6 fallback: ice=${pc.iceConnectionState} ` +
+            `[ClientViewer] P2P fallback: ice=${pc.iceConnectionState} ` +
             `local[${summarizeCandidates(stats, 'local-candidate')}] ` +
             `remote[${summarizeCandidates(stats, 'remote-candidate')}] host[${host}] ${describeRemoteIceSignaling()}`
           );
@@ -2590,7 +2776,7 @@
     elViewerQualitySelect.value = quality;
     elViewerLoadingText.textContent = clientConnectionPath === 'relay'
       ? 'Đang kết nối qua Relay...'
-      : 'Đang thiết lập đường truyền P2P IPv6...';
+      : 'Đang thiết lập đường truyền P2P (IPv6 + IPv4)...';
     elViewerLoading.classList.remove('hidden');
     elViewerOverlay.classList.remove('hidden');
     pushCaptureState(); // after the overlay is shown, so overlayOpen is reported true
@@ -2667,9 +2853,9 @@
         }
         const hd = lastHostDiag;
         lastDiagnostics =
-          `path=Relay (${clientConnectionPath === 'relay' ? 'selected' : 'IPv6 fallback'}) ` +
+          `path=Relay (${clientConnectionPath === 'relay' ? 'selected' : 'P2P fallback'}) ` +
           `fps=${relayFramesCount} ping=${currentPingMs}ms | ${iceSummary} | ` +
-          (clientConnectionPath === 'p2p-ipv6' ? `${describeRemoteIceSignaling()} | ` : '') +
+          (clientConnectionPath !== 'relay' ? `${describeRemoteIceSignaling()} | ` : '') +
           (hd
             ? `host: ice=${hd.ice} gathering=${hd.gathering} local[${hd.localCands}] ${formatInputDiagnostics(hd.input)}`
             : 'host: ?');
@@ -2831,6 +3017,12 @@
         clientPc.close();
       } catch {}
       clientPc = null;
+    }
+    clientIpv6Bridge?.dispose();
+    clientIpv6Bridge = null;
+    if (clientNatOwner) {
+      swiftdesk.releaseUdpMappings(clientNatOwner);
+      clientNatOwner = '';
     }
     clientRemoteDescSet = false;
     clientHostPathConfirmed = false;

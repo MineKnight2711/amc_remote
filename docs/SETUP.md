@@ -62,7 +62,7 @@ Lệnh tiện ích: `npm run mac:helper:status`, `npm run mac:helper:uninstall`,
 
 Màn hình chính chỉ có 3 khối: **Máy này** (Mã ID, mật khẩu, IP LAN), **Kết nối** (nhập Mã ID/IP, chọn chất lượng 🚀/⚡/⚖/🍃) và **Thiết bị của bạn** (bấm vào thẻ để kết nối 1 chạm, rê chuột vào thẻ để đổi tên/xoá). Cài đặt nằm ở nút **⚙**, mọi giải thích nằm ở nút **?** (Hướng dẫn sử dụng, có ô tìm kiếm); dấu **?** nhỏ trên mỗi khối mở đúng mục liên quan.
 
-- **Đường truyền:** chọn **P2P IPv6** (mặc định) hoặc **Relay** trước khi kết nối, kể cả khi mở một thiết bị đã lưu. P2P cần một đường IPv6 trực tiếp giữa hai máy. SwiftDesk tự chuyển sang Relay nếu đường IPv6 không thiết lập được. Chọn Relay để dùng ngay đường truyền khung hình qua MQTT (Mã ID) hoặc WebSocket (IP LAN).
+- **Đường truyền:** chọn **P2P (IPv6 + IPv4)** (mặc định) hoặc **Relay** trước khi kết nối, kể cả khi mở một thiết bị đã lưu. Chế độ P2P tự động thử cả IPv6 Public (kèm cầu nối UDPv6 khi Windows có nhiều địa chỉ ULA) và IPv4 (LAN, VPN, UPnP, STUN). SwiftDesk tự chuyển sang Relay nếu không nối trực tiếp được. Chọn Relay để dùng ngay đường truyền khung hình qua MQTT (Mã ID) hoặc WebSocket (IP LAN).
 
 ### Khi điều khiển Mac từ Windows
 

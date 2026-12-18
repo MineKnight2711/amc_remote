@@ -53,7 +53,7 @@ interface ClientSession {
   remoteIp: string;
   authenticated: boolean;
   streamStarted: boolean;
-  connectionPath?: 'p2p-ipv6' | 'relay';
+  connectionPath?: 'p2p' | 'p2p-ipv6' | 'relay';
   quality: QualityPreset;
   // Viewer-requested max stream resolution (null = native capture size)
   maxResolution: { width: number; height: number } | null;
@@ -667,7 +667,11 @@ export class HostSignalingServer {
       session.platform = platform;
       session.authMethod = authMethod;
       session.quality = quality;
-      if (msg.connectionPath === 'p2p-ipv6' || msg.connectionPath === 'relay') {
+      if (
+        msg.connectionPath === 'p2p' ||
+        msg.connectionPath === 'p2p-ipv6' ||
+        msg.connectionPath === 'relay'
+      ) {
         session.connectionPath = msg.connectionPath;
       }
       session.primarySourceId = primaryDisplay?.id;
