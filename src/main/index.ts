@@ -31,8 +31,15 @@ import { setProcessPowerThrottling } from './win-power';
 import { MacVirtualDisplay, parseViewerDisplay } from './mac-virtual-display';
 import { ImePauser, KEY_HOOK_IMES } from './ime-pause';
 
-// Set standalone App Name & Bundle ID for macOS TCC & Windows
-app.setName('SwiftDesk');
+app.setName('FalconDesk');
+// Keep the existing profile so an upgrade retains the Cloud ID, trusted devices and settings.
+const userDataPath = path.join(app.getPath('appData'), 'SwiftDesk');
+app.setPath('userData', userDataPath);
+app.setAppLogsPath(
+  process.platform === 'darwin'
+    ? path.join(app.getPath('home'), 'Library', 'Logs', 'SwiftDesk')
+    : path.join(userDataPath, 'logs')
+);
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.swiftdesk.remote');
 }
@@ -142,7 +149,7 @@ function connectInputPort(): void {
 function startInputService(): void {
   if (process.platform !== 'win32' || isQuitting || inputService) return;
   const child = utilityProcess.fork(path.join(__dirname, 'input-service.js'), [], {
-    serviceName: 'SwiftDesk Input',
+    serviceName: 'FalconDesk Input',
     stdio: 'pipe',
   });
   inputService = child;
@@ -388,7 +395,8 @@ function createMainWindow(): void {
     height: 780,
     minWidth: 940,
     minHeight: 620,
-    title: 'SwiftDesk Remote Desktop',
+    title: 'FalconDesk Remote Desktop',
+    icon: path.join(__dirname, '..', 'renderer', 'app-icon.png'),
     backgroundColor: '#070a14',
     autoHideMenuBar: true,
     ...titleBarOptions(),

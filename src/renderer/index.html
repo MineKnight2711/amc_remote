@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SwiftDesk — Điều Khiển Máy Tính Từ Xa Qua Mã ID &amp; IP</title>
+  <title>FalconDesk — Điều Khiển Máy Tính Từ Xa Qua Mã ID &amp; IP</title>
+  <link rel="icon" href="app-icon.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -48,13 +49,13 @@
     <symbol id="i-signal" viewBox="0 0 24 24"><path d="M4 20v-4M9 20v-8M14 20V8M19 20V4" /></symbol>
   </svg>
 
-  <!-- Ambient color behind the glass (drifts slowly; paused when SwiftDesk isn't in front) -->
+  <!-- Ambient color behind the glass (drifts slowly; paused when FalconDesk isn't in front) -->
   <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
 
   <div id="app-shell" class="app-shell">
     <header class="topbar glass">
-      <div class="brand-logo"><svg class="ic"><use href="#i-monitor" /></svg></div>
-      <div class="brand-title">SwiftDesk</div>
+      <img class="brand-logo" src="app-icon.png" alt="" width="34" height="34" />
+      <div class="brand-title">FalconDesk</div>
       <div class="topbar-spacer"></div>
       <div class="status-pill" id="cloud-status-pill" title="Kết nối Mã ID qua Internet">
         <span class="status-dot" id="cloud-status-dot"></span>
@@ -185,7 +186,7 @@
           <svg class="ic"><use href="#i-power" /></svg><span>Khởi động cùng máy</span>
           <input type="checkbox" id="chk-autostart" class="switch" />
         </label>
-        <label class="switch-row" title="Giữ SwiftDesk chạy ngầm khi đóng cửa sổ">
+        <label class="switch-row" title="Giữ FalconDesk chạy ngầm khi đóng cửa sổ">
           <svg class="ic"><use href="#i-tray" /></svg><span>Đóng → thu về khay</span>
           <input type="checkbox" id="chk-minimize-tray" class="switch" />
         </label>
@@ -234,7 +235,7 @@
           <svg class="ic"><use href="#i-signal" /></svg><span>Âm thanh</span>
           <button class="hotkey-btn" data-hotkey="audio"></button>
         </div>
-        <label class="switch-row" title="Khi toàn màn hình: Esc chỉ gửi cho máy đích (mở menu game, đóng hộp thoại), không thoát toàn màn hình hay nhả chuột của SwiftDesk nữa. Thoát toàn màn hình bằng phím tắt ở trên, nút trên thanh công cụ, hoặc giữ Esc khoảng 2 giây.">
+        <label class="switch-row" title="Khi toàn màn hình: Esc chỉ gửi cho máy đích (mở menu game, đóng hộp thoại), không thoát toàn màn hình hay nhả chuột của FalconDesk nữa. Thoát toàn màn hình bằng phím tắt ở trên, nút trên thanh công cụ, hoặc giữ Esc khoảng 2 giây.">
           <svg class="ic"><use href="#i-arrow" /></svg><span>Esc chỉ gửi cho máy đích</span>
           <input type="checkbox" id="chk-esc-remote" class="switch" />
         </label>
@@ -314,7 +315,7 @@
         <div class="acc-body"><ul>
           <li>Điều khiển Mac từ Windows: <kbd>Ctrl trái</kbd> = ⌘ (copy, dán, hoàn tác). <kbd>Ctrl phải</kbd> = Control thật (ví dụ <kbd>Ctrl phải</kbd>+<kbd>C</kbd> dừng lệnh Terminal).</li>
           <li>Trên Windows, <b>Bắt toàn bộ bàn phím</b> gửi cả Win, Alt+Tab, Win+C… sang máy kia. Bấm chuột ra ngoài cửa sổ để nhả.</li>
-          <li>Gõ tiếng Việt: nên bật bộ gõ ở <b>một</b> máy. SwiftDesk gửi đúng chữ đã ghép (â, ệ…) nếu bộ gõ ở máy này.</li>
+          <li>Gõ tiếng Việt: nên bật bộ gõ ở <b>một</b> máy. FalconDesk gửi đúng chữ đã ghép (â, ệ…) nếu bộ gõ ở máy này.</li>
           <li>Menu ⌨ trên thanh công cụ có Alt+Tab, phím Win/Spotlight, kiểu con trỏ và các tuỳ chọn trên.</li>
         </ul></div>
       </details>
@@ -324,7 +325,7 @@
         <div class="acc-body"><ul>
           <li>Copy ở máy nào cũng dán được ở máy kia. Nút clipboard trên thanh công cụ nháy xanh khi vừa nhận nội dung.</li>
           <li>Máy được điều khiển phải bật <b>Cài đặt → Đồng bộ clipboard</b>. Tối đa khoảng 60 KB văn bản.</li>
-          <li>macOS có thể hỏi cho SwiftDesk dán từ ứng dụng khác: chọn <b>Cho phép</b>.</li>
+          <li>macOS có thể hỏi cho FalconDesk dán từ ứng dụng khác: chọn <b>Cho phép</b>.</li>
         </ul></div>
       </details>
 
@@ -333,7 +334,7 @@
         <div class="acc-body"><ul>
           <li>Máy đích <b>Windows</b> gửi âm thanh của máy sang máy điều khiển (stereo). Loa máy đích vẫn phát.</li>
           <li>Nút <b>loa</b> trên thanh công cụ bật / tắt âm thanh, phím tắt <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>. Tắt thì máy đích ngừng gửi hẳn.</li>
-          <li>Nút mờ: máy đích không gửi âm thanh (máy Mac chưa hỗ trợ, đang tắt <b>Gửi âm thanh máy này</b>, hoặc chưa cập nhật SwiftDesk). Rê chuột lên nút để xem lý do.</li>
+          <li>Nút mờ: máy đích không gửi âm thanh (máy Mac chưa hỗ trợ, đang tắt <b>Gửi âm thanh máy này</b>, hoặc chưa cập nhật FalconDesk). Rê chuột lên nút để xem lý do.</li>
         </ul></div>
       </details>
 
@@ -353,7 +354,7 @@
       <details class="acc" id="guide-mac">
         <summary><span class="acc-ic"><svg class="ic"><use href="#i-apple" /></svg></span>macOS: quyền &amp; màn hình khoá</summary>
         <div class="acc-body"><ul>
-          <li>Cấp quyền cho <b>SwiftDesk</b> trong System Settings → Privacy &amp; Security: <b>Screen &amp; System Audio Recording</b> và <b>Accessibility</b> (macOS mới: <b>Device Control and Data Access</b>). Sau đó mở lại app.</li>
+          <li>Cấp quyền cho <b>FalconDesk</b> trong System Settings → Privacy &amp; Security: <b>Screen &amp; System Audio Recording</b> và <b>Accessibility</b> (macOS mới: <b>Device Control and Data Access</b>). Sau đó mở lại app.</li>
           <li>Điều khiển cả khi chưa đăng nhập: chạy <code>npm run mac:loginwindow</code> (một lần).</li>
           <li>Gõ mật khẩu ở màn hình khoá: <code>npm run mac:helper</code>, thêm <code>swiftdesk-input-helper</code> vào Device Control and Data Access, rồi <code>npm run mac:helper:restart</code>. Build lại helper thì phải cấp quyền lại.</li>
           <li><b>Màn hình ảo theo máy điều khiển</b> (⚙ Cài đặt trên máy Mac): khi có người điều khiển, Mac tạo một màn hình ảo đúng độ phân giải và tần số quét của màn hình máy điều khiển (tối đa 120 Hz, 4K), đặt làm màn hình chính; các màn hình khác (vd. màn hình ảo BetterDisplay) phản chiếu nó nên cửa sổ không bị lạc. Ngắt kết nối 15 giây là màn hình ảo tự gỡ, mọi thứ trở lại như cũ. Áp dụng từ lần kết nối sau. Cần Xcode Command Line Tools (<code>xcode-select --install</code>) để <code>npm run start</code> build phần này.</li>
@@ -365,8 +366,8 @@
         <summary><span class="acc-ic"><svg class="ic"><use href="#i-shield" /></svg></span>Windows: Chế độ Admin</summary>
         <div class="acc-body"><ul>
           <li>Cửa sổ chạy quyền Administrator (Legion Zone, Command Prompt Admin, Task Manager…) chặn chuột/phím từ app thường: màn hình như bị đơ.</li>
-          <li>Bật một lần, tại chính máy đó: <code>npm run win:admin</code> rồi bấm <b>Yes</b> trên hộp thoại UAC. Từ đó SwiftDesk luôn chạy quyền Admin, không hỏi lại.</li>
-          <li>Xem trạng thái: <code>npm run win:admin:status</code> · Gỡ: <code>npm run win:admin:uninstall</code>.</li>
+          <li>Trong thư mục mã nguồn, chạy <code>npm run win:admin</code> nếu mở app bằng npm, hoặc <code>npm run win:admin -- -Installed</code> nếu dùng bộ cài. Bấm <b>Yes</b> trên hộp thoại UAC để đăng ký tác vụ.</li>
+          <li>Xem trạng thái bằng <code>npm run win:admin:status</code>. Gỡ bằng <code>npm run win:admin:uninstall</code>. Thêm <code>-- -Installed</code> nếu dùng bộ cài.</li>
           <li>Hộp thoại UAC và màn hình khoá Windows vẫn chưa điều khiển được.</li>
         </ul></div>
       </details>
@@ -375,11 +376,11 @@
         <summary><span class="acc-ic"><svg class="ic"><use href="#i-alert" /></svg></span>Khắc phục sự cố</summary>
         <div class="acc-body"><ul>
           <li><b>Relay</b> dùng đường truyền khung hình có sẵn và thường chậm hơn P2P. Nếu bạn chọn <b>P2P (IPv6 + IPv4)</b> mà vẫn thấy <b>Relay</b>, kết nối trực tiếp giữa hai mạng chưa thành công. Bấm ô FPS/ping để sao chép chẩn đoán.</li>
-          <li><b>"Thiết bị không phản hồi"</b>: máy kia chưa mở SwiftDesk, đang tắt/ngủ sâu, hoặc mất mạng.</li>
+          <li><b>"Thiết bị không phản hồi"</b>: máy kia chưa mở FalconDesk, đang tắt/ngủ sâu, hoặc mất mạng.</li>
           <li><b>Chuột/phím đơ ở một cửa sổ</b>: cửa sổ đó chạy quyền Admin, xem <b>Windows: Chế độ Admin</b>.</li>
           <li><b>FPS thấp khi chơi game</b>: giới hạn FPS của game, chọn độ phân giải thấp hơn.</li>
           <li><b>Giật cục, hình vỡ khối khi điều khiển qua Internet</b> (ô đường truyền ghi <b>P2P IPv4 / IPv6</b>, không phải <b>P2P LAN</b>): mạng giữa hai máy mất gói hoặc không đủ băng thông. Cắm dây mạng cho cả hai máy (Wi-Fi hay mất gói nhất); chọn <b>⚡ Ultra</b> thay cho 🚀 Ultimate (cùng băng thông, VP9 cho hình đỡ vỡ khối hơn VP8) hoặc ⚖ Cân bằng nếu mạng yếu. <b>Tự làm mượt khi mạng chập chờn</b> (⚙ Cài đặt, bật sẵn) thêm khoảng 20–60 ms để hình chạy đều; dấu chấm xanh cạnh FPS nghĩa là đang làm mượt.</li>
-          <li><b>Bấm phím di chuyển là game đứng, FPS tụt còn ~1</b>: bộ gõ tiếng Việt trên máy đích (EVKey, UniKey, OpenKey ở chế độ V) giữ lại mỗi phím SwiftDesk gửi tới. Máy đích Windows tự tạm tắt bộ gõ khi bạn bật Chế độ game và tự bật lại sau (⚙ Cài đặt → <b>Tạm tắt bộ gõ khi chơi game từ xa</b>, bật sẵn; cần bản mới trên máy đích).</li>
+          <li><b>Bấm phím di chuyển là game đứng, FPS tụt còn ~1</b>: bộ gõ tiếng Việt trên máy đích (EVKey, UniKey, OpenKey ở chế độ V) giữ lại mỗi phím FalconDesk gửi tới. Máy đích Windows tự tạm tắt bộ gõ khi bạn bật Chế độ game và tự bật lại sau (⚙ Cài đặt → <b>Tạm tắt bộ gõ khi chơi game từ xa</b>, bật sẵn; cần bản mới trên máy đích).</li>
           <li>Log: Windows <code>%APPDATA%\SwiftDesk\logs</code> · macOS <code>~/Library/Logs/SwiftDesk</code>.</li>
         </ul></div>
       </details>
@@ -393,7 +394,7 @@
     <!-- Slim window title strip, used when the toolbar is docked left / right / bottom (drag to move) -->
     <div id="viewer-titlebar" class="viewer-titlebar">
       <span class="vt-logo"><svg class="ic"><use href="#i-monitor" /></svg></span>
-      <span class="vt-title">SwiftDesk</span>
+      <span class="vt-title">FalconDesk</span>
       <span id="viewer-titlebar-host" class="vt-host"></span>
     </div>
     <!-- Top Control Bar: one row, never wraps; collapses progressively on narrow windows -->

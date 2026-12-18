@@ -1,5 +1,5 @@
 /* =============================================================================
-   SwiftDesk — Glass UI
+   FalconDesk — Glass UI
    Part A: tokens & base · Part B: main screen · Part C (after the viewer rules): viewer glass skin
    ============================================================================= */
 
@@ -204,7 +204,7 @@ kbd {
   }
 }
 
-/* Calm: SwiftDesk isn't in front, is being controlled, or the viewer is open — a moving background
+/* Calm: FalconDesk isn't in front, is being controlled, or the viewer is open — a moving background
    would make every glass panel re-blur each frame for nobody */
 body.calm .aurora i {
   animation-play-state: paused;
@@ -271,14 +271,10 @@ body.viewing .app-shell {
 }
 
 .brand-logo {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: var(--accent-grad);
-  box-shadow: 0 6px 16px rgba(90, 106, 224, 0.35);
+  width: 34px;
+  height: 34px;
+  flex: none;
+  object-fit: contain;
 }
 
 .brand-title {
@@ -2764,7 +2760,7 @@ body.drawer-open .drawer-scrim {
   border-radius: 6px 0 0 6px;
 }
 
-/* Settings: SwiftDesk's shortcuts while controlling */
+/* Settings: FalconDesk's shortcuts while controlling */
 .hotkey-row {
   cursor: default;
 }

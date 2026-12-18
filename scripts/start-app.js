@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { execSync, spawn } = require('child_process');
+const { execSync, execFileSync, spawn } = require('child_process');
 
 const rootDir = path.join(__dirname, '..');
 
@@ -38,15 +38,15 @@ if (process.platform !== 'darwin') {
     process.exit(code || 0);
   });
 } else {
-  // On macOS: Build & launch a real standalone "SwiftDesk.app" via LaunchServices (`open -a`)
-  // so macOS TCC (Accessibility & Screen Recording) attributes permissions to "SwiftDesk"
+  // On macOS: Build & launch a standalone FalconDesk.app via LaunchServices (`open -a`)
+  // so macOS TCC (Accessibility & Screen Recording) attributes permissions to FalconDesk
   // instead of "Visual Studio Code" or "Terminal"!
   const electronDistApp = path.join(rootDir, 'node_modules', 'electron', 'dist', 'Electron.app');
   const macBuildDir = path.join(rootDir, 'dist', 'mac');
-  const swiftDeskApp = path.join(macBuildDir, 'SwiftDesk.app');
-  const resourcesDir = path.join(swiftDeskApp, 'Contents', 'Resources');
+  const falconDeskApp = path.join(macBuildDir, 'FalconDesk.app');
+  const resourcesDir = path.join(falconDeskApp, 'Contents', 'Resources');
   const appBundleDir = path.join(resourcesDir, 'app');
-  const infoPlist = path.join(swiftDeskApp, 'Contents', 'Info.plist');
+  const infoPlist = path.join(falconDeskApp, 'Contents', 'Info.plist');
 
   if (!fs.existsSync(electronDistApp)) {
     console.error('[SwiftDesk] Electron.app not found. Run npm run build first.');
@@ -60,16 +60,16 @@ if (process.platform !== 'darwin') {
   const electronVersion = require(path.join(rootDir, 'node_modules', 'electron', 'package.json')).version;
   const versionFile = path.join(resourcesDir, 'swiftdesk-electron-version');
   const bundledVersion = fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '';
-  if (fs.existsSync(swiftDeskApp) && bundledVersion !== electronVersion) {
-    console.log(`[SwiftDesk macOS] Electron ${bundledVersion || '(cũ)'} -> ${electronVersion}: tạo lại SwiftDesk.app...`);
+  if (fs.existsSync(falconDeskApp) && bundledVersion !== electronVersion) {
+    console.log(`[FalconDesk macOS] Electron ${bundledVersion || '(cũ)'} -> ${electronVersion}: tạo lại FalconDesk.app...`);
     console.log('[SwiftDesk macOS] Nếu máy Mac này làm máy đích: có thể phải bật lại quyền Ghi màn hình / Trợ năng cho SwiftDesk.');
-    execSync(`rm -rf "${swiftDeskApp}"`);
+    fs.rmSync(falconDeskApp, { recursive: true, force: true });
   }
 
-  const isFirstBuild = !fs.existsSync(swiftDeskApp);
+  const isFirstBuild = !fs.existsSync(falconDeskApp);
   if (isFirstBuild) {
-    console.log('[SwiftDesk macOS] Creating standalone SwiftDesk.app bundle...');
-    execSync(`cp -R "${electronDistApp}" "${swiftDeskApp}"`, { stdio: 'inherit' });
+    console.log('[FalconDesk macOS] Creating standalone FalconDesk.app bundle...');
+    execFileSync('ditto', [electronDistApp, falconDeskApp], { stdio: 'inherit' });
 
     const defaultAsar = path.join(resourcesDir, 'default_app.asar');
     if (fs.existsSync(defaultAsar)) {
@@ -93,71 +93,51 @@ if (process.platform !== 'darwin') {
     }
   }
 
-  // Sync lightweight runtime node_modules (excluding heavy electron & typescript dev packages)
+  // Copy the installed runtime dependency tree, excluding Electron and packaging tools.
   const nmTarget = path.join(appBundleDir, 'node_modules');
+  const nmSource = path.join(rootDir, 'node_modules');
+  const runtimePackages = execFileSync('npm', ['ls', '--omit=dev', '--all', '--parseable'], { cwd: rootDir, encoding: 'utf8' })
+    .split(/\r?\n/)
+    .filter((location) => location.startsWith(nmSource + path.sep))
+    .map((location) => path.relative(nmSource, location) + '/');
   fs.mkdirSync(nmTarget, { recursive: true });
-  execSync(
-    `rsync -a --delete --exclude='electron' --exclude='@electron' --exclude='typescript' --exclude='@types' --exclude='.bin' --exclude='*.zip' "${path.join(
-      rootDir,
-      'node_modules'
-    )}/" "${nmTarget}/"`
-  );
+  execFileSync('rsync', ['-ar', '--delete', '--files-from=-', nmSource + '/', nmTarget + '/'], {
+    input: runtimePackages.join('\n') + '\n',
+  });
 
-  // Patch Info.plist so macOS recognizes the app as "SwiftDesk" (com.swiftdesk.remote)
-  const plistCommands = [
-    'Set :CFBundleName SwiftDesk',
-    'Set :CFBundleDisplayName SwiftDesk',
-    'Set :CFBundleIdentifier com.swiftdesk.remote',
-  ];
-  for (const cmd of plistCommands) {
+  // Keep the bundle ID used by earlier releases and by the login-window agent.
+  const setPlistString = (key, value) => {
     try {
-      execSync(`/usr/libexec/PlistBuddy -c "${cmd}" "${infoPlist}"`, { stdio: 'ignore' });
-    } catch {}
-  }
-
-  const descriptions = [
-    [
-      'NSScreenCaptureUsageDescription',
-      'SwiftDesk cần quyền Ghi màn hình để truyền hình ảnh máy tính khi điều khiển từ xa.',
-    ],
-    [
-      'NSAppleEventsUsageDescription',
-      'SwiftDesk cần quyền Trợ năng (Accessibility) để điều khiển chuột và bàn phím từ xa.',
-    ],
-  ];
-  for (const [key, desc] of descriptions) {
-    try {
-      execSync(`/usr/libexec/PlistBuddy -c "Delete :${key}" "${infoPlist}"`, { stdio: 'ignore' });
-    } catch {}
-    try {
-      execSync(`/usr/libexec/PlistBuddy -c "Add :${key} string '${desc}'" "${infoPlist}"`, {
-        stdio: 'ignore',
-      });
-    } catch {}
-  }
-
-  if (isFirstBuild) {
-    console.log('[SwiftDesk macOS] Signing SwiftDesk.app bundle...');
-    try {
-      execSync(`xattr -cr "${swiftDeskApp}"`, { stdio: 'ignore' });
-      execSync(`codesign --force --deep --sign - "${swiftDeskApp}"`, { stdio: 'ignore' });
-    } catch (err) {
-      console.warn('[SwiftDesk macOS] codesign warning:', err.message);
+      execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, infoPlist], { stdio: 'ignore' });
+    } catch {
+      execFileSync('/usr/libexec/PlistBuddy', ['-c', `Add :${key} string ${value}`, infoPlist]);
     }
-  }
+  };
+  setPlistString('CFBundleName', 'FalconDesk');
+  setPlistString('CFBundleDisplayName', 'FalconDesk');
+  setPlistString('CFBundleIdentifier', 'com.swiftdesk.remote');
+  setPlistString('CFBundleIconFile', 'FalconDesk.icns');
+  setPlistString('NSScreenCaptureUsageDescription', 'FalconDesk cần quyền Ghi màn hình để truyền hình ảnh khi điều khiển từ xa.');
+  setPlistString('NSAppleEventsUsageDescription', 'FalconDesk cần quyền Trợ năng để điều khiển chuột và bàn phím từ xa.');
+  fs.copyFileSync(path.join(rootDir, 'build', 'icon.icns'), path.join(resourcesDir, 'FalconDesk.icns'));
+
+  console.log('[FalconDesk macOS] Signing FalconDesk.app bundle...');
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', falconDeskApp], { stdio: 'inherit' });
+
+  if (process.argv.includes('--bundle-only')) process.exit(0);
 
   // Stop any previously running instance of SwiftDesk.app so updated code is loaded cleanly
   try {
-    execSync('pkill -f "SwiftDesk.app/Contents/MacOS" || true', { stdio: 'ignore' });
+    execSync('pkill -f "(SwiftDesk|FalconDesk).app/Contents/MacOS" || true', { stdio: 'ignore' });
   } catch {}
 
   // With the login-window agent installed (scripts/mac-loginwindow.sh), /Applications/SwiftDesk.app is
   // the copy macOS runs at the login screen: keep it current and run that one, so both share one app
-  let appToLaunch = swiftDeskApp;
+  let appToLaunch = falconDeskApp;
   const installedApp = '/Applications/SwiftDesk.app';
   if (fs.existsSync(path.join(installedApp, 'Contents', 'Resources', 'app', 'package.json'))) {
     try {
-      execSync(`rsync -a --delete "${swiftDeskApp}/" "${installedApp}/"`);
+      execSync(`rsync -a --delete "${falconDeskApp}/" "${installedApp}/"`);
       appToLaunch = installedApp;
       console.log('[SwiftDesk macOS] Updated /Applications/SwiftDesk.app (login-window agent installed)');
     } catch (err) {

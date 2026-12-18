@@ -1,5 +1,5 @@
 {
-  "name": "swiftdesk-remote",
+  "name": "falcondesk",
   "version": "1.1.0",
   "description": "Ultra-low-latency Cross-Platform Remote Desktop (Windows & macOS) with Cloud ID & WebRTC 60FPS",
   "main": "dist/main/index.js",
@@ -16,7 +16,9 @@
     "mac:helper:status": "sudo bash scripts/mac-input-helper.sh status",
     "win:admin": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/win-admin.ps1 install",
     "win:admin:uninstall": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/win-admin.ps1 uninstall",
-    "win:admin:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/win-admin.ps1 status"
+    "win:admin:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/win-admin.ps1 status",
+    "package:mac": "npm run build && electron-builder --mac --publish never",
+    "package:win": "npm run build && electron-builder --win --x64 --publish never"
   },
   "keywords": [
     "remote-desktop",
@@ -38,6 +40,8 @@
     "@types/node": "^22.0.0",
     "@types/ws": "^8.5.13",
     "electron": "^36.9.5",
+    "electron-builder": "26.18.1",
     "typescript": "^5.6.3"
-  }
+  },
+  "productName": "FalconDesk"
 }

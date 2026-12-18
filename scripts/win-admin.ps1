@@ -14,14 +14,19 @@ param(
   [string]$Action = 'install',
   # The user SwiftDesk runs for: passed through when the script re-launches itself elevated, so an
   # admin password typed for another account still creates the tasks for the logged-in user
-  [string]$User = ''
+  [string]$User = '',
+  [switch]$Installed,
+  [string]$ExecutablePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-$TaskPath = '\SwiftDesk\'
 $Repo = Split-Path -Parent $PSScriptRoot
-$Electron = Join-Path $Repo 'node_modules\electron\dist\electron.exe'
+$TaskFolder = if ($Installed) { 'FalconDesk' } else { 'SwiftDesk' }
+$TaskPath = "\$TaskFolder\"
+$Electron = if ($Installed) {
+  if ($ExecutablePath) { $ExecutablePath } else { Join-Path $env:LOCALAPPDATA 'Programs\FalconDesk\FalconDesk.exe' }
+} else { Join-Path $Repo 'node_modules\electron\dist\electron.exe' }
 $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $User) { $User = $Identity.Name }
 
@@ -47,6 +52,7 @@ if ($Action -eq 'status') {
 if (-not (Test-Admin)) {
   Write-Host '→ Cần quyền Administrator một lần: hãy bấm "Yes" trên hộp thoại UAC (trên chính máy này).'
   $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", $Action, '-User', "`"$User`"")
+  if ($Installed) { $argList += @('-Installed', '-ExecutablePath', "`"$Electron`"") }
   try {
     $p = Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait -PassThru
     exit $p.ExitCode
@@ -58,6 +64,12 @@ if (-not (Test-Admin)) {
 
 # Stops SwiftDesk instances of this checkout, so the next start runs in the new mode
 function Stop-SwiftDesk {
+  if ($Installed) {
+    Get-CimInstance Win32_Process -Filter "Name='FalconDesk.exe'" |
+      Where-Object { $_.ExecutablePath -eq $Electron } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    return
+  }
   $escaped = [Regex]::Escape($Repo)
   Get-CimInstance Win32_Process -Filter "Name='electron.exe'" |
     Where-Object { $_.CommandLine -match $escaped } |
@@ -70,16 +82,18 @@ if ($Action -eq 'uninstall') {
   try {
     $svc = New-Object -ComObject Schedule.Service
     $svc.Connect()
-    $svc.GetFolder('\').DeleteFolder('SwiftDesk', 0)
+    $svc.GetFolder('\').DeleteFolder($TaskFolder, 0)
   } catch {}
   Write-Host '✓ Đã gỡ Chế độ Admin. Mở lại SwiftDesk (npm start) để chạy quyền thường như trước.'
   exit 0
 }
 
-if (-not (Test-Path $Electron)) {
-  Write-Host "✖ Không tìm thấy $Electron. Chạy 'npm install' trước."
+if (-not (Test-Path -LiteralPath $Electron -PathType Leaf)) {
+  Write-Host "✖ Không tìm thấy $Electron."
   exit 1
 }
+$Electron = (Resolve-Path -LiteralPath $Electron).ProviderPath
+$workingDirectory = if ($Installed) { Split-Path -Parent $Electron } else { $Repo }
 
 $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
@@ -87,13 +101,18 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 # Priority 4 = Normal. The default (7, Below Normal) let a running game starve capture and encoding.
 
 # At logon: starts hidden in the tray, like the normal autostart entry it replaces
-$logonAction = New-ScheduledTaskAction -Execute $Electron -Argument "`"$Repo`" --autostart" -WorkingDirectory $Repo
+$logonArgs = if ($Installed) { '--autostart' } else { "`"$Repo`" --autostart" }
+$logonAction = New-ScheduledTaskAction -Execute $Electron -Argument $logonArgs -WorkingDirectory $workingDirectory
 $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $User
 Register-ScheduledTask -TaskPath $TaskPath -TaskName 'Logon' -Action $logonAction -Trigger $logonTrigger `
   -Principal $principal -Settings $settings -Description 'SwiftDesk (quyền Admin) khi đăng nhập' -Force | Out-Null
 
 # On demand: `npm start` and the Desktop / Start Menu shortcuts run this one (window shown)
-$openAction = New-ScheduledTaskAction -Execute $Electron -Argument "`"$Repo`"" -WorkingDirectory $Repo
+$openAction = if ($Installed) {
+  New-ScheduledTaskAction -Execute $Electron -WorkingDirectory $workingDirectory
+} else {
+  New-ScheduledTaskAction -Execute $Electron -Argument "`"$Repo`"" -WorkingDirectory $workingDirectory
+}
 Register-ScheduledTask -TaskPath $TaskPath -TaskName 'Open' -Action $openAction `
   -Principal $principal -Settings $settings -Description 'Mở SwiftDesk (quyền Admin)' -Force | Out-Null
 
@@ -109,5 +128,9 @@ Start-ScheduledTask -TaskPath $TaskPath -TaskName 'Open'
 Write-Host '✓ Đã bật Chế độ Admin. SwiftDesk vừa được mở lại với quyền Administrator.'
 Write-Host '  Từ giờ điều khiển được cả các cửa sổ chạy quyền Admin (Legion Zone, Command Prompt Admin...).'
 Write-Host '  npm start / shortcut SwiftDesk sẽ tự mở bản quyền Admin, không hỏi UAC nữa.'
-Write-Host '  Gỡ: npm run win:admin:uninstall'
+if ($Installed) {
+  Write-Host '  Gỡ: npm run win:admin:uninstall -- -Installed'
+} else {
+  Write-Host '  Gỡ: npm run win:admin:uninstall'
+}
 exit 0

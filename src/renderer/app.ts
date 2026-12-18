@@ -250,7 +250,7 @@
     );
   }
 
-  // Windows host: an "as administrator" window in front makes Windows drop all of SwiftDesk's input
+  // Windows host: an "as administrator" window in front makes Windows drop all of FalconDesk's input
   // (UIPI), so the remote looks frozen. Say why, once per change, instead of leaving it a mystery.
   let hostInputBlockedBy: string | null = null;
   function noteHostInputState(input: Record<string, unknown> | null | undefined): void {
@@ -260,8 +260,8 @@
     hostInputBlockedBy = by;
     if (by) {
       showToast(
-        `Máy đích: cửa sổ "${by}" chạy quyền Administrator nên Windows chặn chuột/phím từ SwiftDesk. ` +
-          'Bật Chế độ Admin cho SwiftDesk trên máy đích (một lần: npm run win:admin) để điều khiển được cả cửa sổ này.',
+        `Máy đích: cửa sổ "${by}" chạy quyền Administrator nên Windows chặn chuột/phím từ FalconDesk. ` +
+          'Bật Chế độ Admin cho FalconDesk trên máy đích (một lần: npm run win:admin) để điều khiển được cả cửa sổ này.',
         'error',
         12000
       );
@@ -2234,7 +2234,7 @@
         scheduleReconnect(1500);
         return;
       }
-      elConnectStatusMsg.textContent = `Không tìm thấy thiết bị ${formattedId}. Hãy chắc chắn máy đích đang mở SwiftDesk.`;
+      elConnectStatusMsg.textContent = `Không tìm thấy thiết bị ${formattedId}. Hãy chắc chắn máy đích đang mở FalconDesk.`;
       showToast(`Thiết bị ${formattedId} hiện không phản hồi`, 'error');
     }, isRetry ? 4000 : 7500); // retries poll faster so the session resumes soon after the host is back
 
@@ -2576,8 +2576,8 @@
         elViewerLoadingText.textContent =
           activeRemotePlatform === 'darwin'
             ? 'Máy Mac không chụp được màn hình. Trên Mac: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → ' +
-              'Ghi màn hình & âm thanh hệ thống, tắt rồi bật lại SwiftDesk (hoặc xoá bằng nút − rồi thêm lại), ' +
-              `sau đó mở lại SwiftDesk. (${error})`
+              'Ghi màn hình & âm thanh hệ thống, tắt rồi bật lại FalconDesk (hoặc xoá bằng nút − rồi thêm lại), ' +
+              `sau đó mở lại FalconDesk. (${error})`
             : `Máy đích không chụp được màn hình: ${error}`;
       } else if (!clientHasWebRtcVideo) {
         elViewerLoadingText.textContent = `Máy đích không mở được đường truyền: ${error}`;
@@ -2599,7 +2599,7 @@
       }
     } else if (msg.type === 'session-closed') {
       if (msg.reconnect && sessionEstablished) {
-        startReconnect('Máy đích đang khởi động lại SwiftDesk');
+        startReconnect('Máy đích đang khởi động lại FalconDesk');
         return;
       }
       showToast(msg.reason || 'Máy chủ đã đóng kết nối', 'info');
@@ -3451,7 +3451,7 @@
   /**
    * Game mode is offered for Windows hosts only (Mac → Win, Win → Win). Controlling a Mac, pointer
    * lock plus the Windows keyboard hook felt like being "inside" the Mac with no way out, and nobody
-   * plays relative-mouse games there through SwiftDesk, so the 🎮 button and its sensitivity item hide.
+   * plays relative-mouse games there through FalconDesk, so the 🎮 button and its sensitivity item hide.
    */
   function gameModeAvailable(): boolean {
     return activeRemotePlatform !== 'darwin';
@@ -3492,7 +3492,7 @@
 
   // --- Sound from the remote machine (🔊 on the toolbar) ---
   // remoteAudioState: what the host said about its sound ('pending' | 'on' | 'off' | 'unsupported' |
-  // 'failed'; '' = nothing yet, e.g. an older SwiftDesk there)
+  // 'failed'; '' = nothing yet, e.g. an older FalconDesk there)
   let remoteAudioState = '';
 
   function viewerAudioOn(): boolean {
@@ -3507,12 +3507,12 @@
       case 'off':
         return 'Máy đích đang tắt "Gửi âm thanh máy này" trong Cài đặt';
       case 'unsupported':
-        return 'Máy đích là Mac: SwiftDesk chưa lấy được âm thanh của macOS';
+        return 'Máy đích là Mac: FalconDesk chưa lấy được âm thanh của macOS';
       case 'failed':
         return 'Máy đích không lấy được âm thanh (không có loa / thiết bị phát?)';
       default:
         return sessionEstablished
-          ? 'Máy đích chưa gửi âm thanh: hãy kết nối lại, hoặc cập nhật SwiftDesk trên máy đích'
+          ? 'Máy đích chưa gửi âm thanh: hãy kết nối lại, hoặc cập nhật FalconDesk trên máy đích'
           : 'Âm thanh của máy đích';
     }
   }
@@ -3562,7 +3562,7 @@
     for (const peer of hostPeers.values()) void syncHostAudio(peer); // applies to anyone connected now
   });
 
-  // --- SwiftDesk's own shortcuts while controlling (Cài đặt → Phím tắt khi điều khiển) ---
+  // --- FalconDesk's own shortcuts while controlling (Cài đặt → Phím tắt khi điều khiển) ---
   // Physical keys, modifiers first ("Ctrl+Alt+KeyF", as stored); '' = no shortcut. The keys of a shortcut
   // never reach the remote, the modifiers before them do (like Ctrl+Shift+= for the camera speed).
   type HotkeyAction = 'fullscreen' | 'gameMode' | 'audio';
@@ -5062,7 +5062,7 @@
   });
   elGuideSearch.addEventListener('input', () => filterGuide(elGuideSearch.value));
 
-  // Background: the drifting color pauses while nobody is looking at SwiftDesk (window not in front,
+  // Background: the drifting color pauses while nobody is looking at FalconDesk (window not in front,
   // hidden) or while this machine is being controlled, so glass panels aren't re-blurred every frame
   // during a remote session or a game. The main screen isn't painted at all behind the viewer.
   let hostingActive = false;

@@ -32,7 +32,7 @@ export function initFileLogger(): string {
       writeLine(level.toUpperCase(), util.format(...args));
     };
   }
-  writeLine('INFO', `===== SwiftDesk started (pid ${process.pid}, ${process.platform} ${process.arch}, Electron ${process.versions.electron}) =====`);
+  writeLine('INFO', `===== ${app.getName()} started (pid ${process.pid}, ${process.platform} ${process.arch}, Electron ${process.versions.electron}) =====`);
   return logFilePath;
 }
 

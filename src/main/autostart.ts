@@ -9,9 +9,10 @@ const MAC_PLIST_ID = 'com.swiftdesk.remote';
 const WIN_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 // Written by Electron's own login item before the AppUserModelId was set
 const LEGACY_WIN_RUN_NAME = 'electron.app.Electron';
-// "Chế độ Admin" (scripts/win-admin.ps1): scheduled tasks that start SwiftDesk elevated
-const WIN_ADMIN_TASK_OPEN = '\\SwiftDesk\\Open';
-const WIN_ADMIN_TASK_LOGON = '\\SwiftDesk\\Logon';
+// Keep the existing task folder for source installs and target the packaged executable separately.
+function windowsAdminTask(action: 'Open' | 'Logon'): string {
+  return `\\${app.isPackaged ? 'FalconDesk' : 'SwiftDesk'}\\${action}`;
+}
 
 export class AutoStartManager {
   /**
@@ -35,7 +36,7 @@ export class AutoStartManager {
         // The elevated logon task replaces the Run entry, which would start a second, non-elevated copy
         await this.setWindowsRegistryAutoStart(false, execPath, args);
         await new Promise<void>((resolve) =>
-          execFile('schtasks', ['/change', '/tn', WIN_ADMIN_TASK_LOGON, enable ? '/enable' : '/disable'], { windowsHide: true }, () =>
+          execFile('schtasks', ['/change', '/tn', windowsAdminTask('Logon'), enable ? '/enable' : '/disable'], { windowsHide: true }, () =>
             resolve()
           )
         );
@@ -77,7 +78,7 @@ export class AutoStartManager {
   public static isWindowsAdminModeInstalled(): boolean {
     if (process.platform !== 'win32') return false;
     try {
-      execFileSync('schtasks', ['/query', '/tn', WIN_ADMIN_TASK_OPEN], { windowsHide: true, stdio: 'ignore' });
+      execFileSync('schtasks', ['/query', '/tn', windowsAdminTask('Open')], { windowsHide: true, stdio: 'ignore' });
       return true;
     } catch {
       return false;
@@ -136,25 +137,26 @@ export class AutoStartManager {
    */
   public static ensureWindowsShortcuts(): void {
     if (process.platform !== 'win32') return;
+    const adminMode = this.isWindowsAdminModeInstalled();
     const target = process.execPath;
     let options: Electron.ShortcutDetails = {
       target,
       args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
       cwd: app.isPackaged ? path.dirname(target) : app.getAppPath(),
-      description: 'SwiftDesk — Điều khiển máy tính từ xa',
+      description: 'FalconDesk — Điều khiển máy tính từ xa',
       appUserModelId: 'com.swiftdesk.remote',
-      icon: target,
+      icon: app.isPackaged ? target : path.join(app.getAppPath(), 'dist', 'renderer', 'app-icon.ico'),
       iconIndex: 0,
     };
-    if (this.isWindowsAdminModeInstalled()) {
+    if (adminMode) {
       // Admin mode: shortcuts start the elevated copy through its task. A non-elevated launch could not
       // reach the running elevated instance (Windows blocks the message), so it would do nothing.
       // wscript runs schtasks without flashing a console window.
-      const launcher = path.join(app.getPath('userData'), 'open-swiftdesk-admin.vbs');
+      const launcher = path.join(app.getPath('userData'), app.isPackaged ? 'open-falcondesk-admin.vbs' : 'open-swiftdesk-admin.vbs');
       try {
         fs.writeFileSync(
           launcher,
-          `CreateObject("WScript.Shell").Run "schtasks.exe /run /tn ""${WIN_ADMIN_TASK_OPEN}""", 0, False\r\n`
+          `CreateObject("WScript.Shell").Run "schtasks.exe /run /tn ""${windowsAdminTask('Open')}""", 0, False\r\n`
         );
         options = {
           ...options,
@@ -167,9 +169,9 @@ export class AutoStartManager {
       }
     }
 
-    const startMenuLink = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'SwiftDesk.lnk');
-    const desktopLink = path.join(app.getPath('desktop'), 'SwiftDesk.lnk');
-    const desktopMarker = path.join(app.getPath('userData'), 'desktop-shortcut-created');
+    const startMenuLink = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'FalconDesk.lnk');
+    const desktopLink = path.join(app.getPath('desktop'), 'FalconDesk.lnk');
+    const desktopMarker = path.join(app.getPath('userData'), 'falcondesk-desktop-shortcut-created');
     const write = (lnk: string): boolean => {
       try {
         // writeShortcutLink can fail transiently (e.g. AV scanning a new .lnk): retried next launch
@@ -182,7 +184,7 @@ export class AutoStartManager {
     if (!write(startMenuLink)) console.warn(`[AutoStart] Could not write ${startMenuLink}`);
     if (fs.existsSync(desktopLink)) {
       write(desktopLink);
-    } else if (!fs.existsSync(desktopMarker)) {
+    } else if (!app.isPackaged && !fs.existsSync(desktopMarker)) {
       if (write(desktopLink)) {
         fs.writeFileSync(desktopMarker, new Date().toISOString());
         console.log(`[AutoStart] Created Desktop shortcut ${desktopLink}`);
@@ -272,7 +274,7 @@ ${programArgsXml}
       const cmd = `"${execPath}" ${args.map((a) => `"${a}"`).join(' ')}`;
       const content = `[Desktop Entry]
 Type=Application
-Name=SwiftDesk Remote
+Name=FalconDesk Remote
 Exec=${cmd}
 Hidden=false
 NoDisplay=false

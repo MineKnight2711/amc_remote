@@ -1,0 +1,30 @@
+appId: com.swiftdesk.remote
+productName: FalconDesk
+directories:
+  output: release
+files:
+  - dist/main/**/*.js
+  - dist/preload/**/*.js
+  - dist/renderer/**/*
+  - dist/shared/**/*.js
+npmRebuild: false
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+mac:
+  target: dmg
+  icon: build/icon.icns
+  category: public.app-category.utilities
+  identity: '-'
+  hardenedRuntime: false
+  notarize: false
+  extendInfo:
+    NSScreenCaptureUsageDescription: FalconDesk cần quyền Ghi màn hình để truyền hình ảnh khi điều khiển từ xa.
+    NSAppleEventsUsageDescription: FalconDesk cần quyền Trợ năng để điều khiển chuột và bàn phím từ xa.
+  extraResources:
+    - from: dist/native/swiftdesk-vdisplay
+      to: native/swiftdesk-vdisplay
+win:
+  target: nsis
+  icon: build/icon.ico
+  signExecutable: false
+nsis:
+  shortcutName: FalconDesk

@@ -7,13 +7,14 @@ const distRenderer = path.join(__dirname, '..', 'dist', 'renderer');
 
 fs.mkdirSync(distRenderer, { recursive: true });
 
-for (const file of ['index.html', 'styles.css']) {
+for (const file of ['index.html', 'styles.css', 'app-icon.png', 'tray-active.png']) {
   const srcFile = path.join(srcRenderer, file);
   const destFile = path.join(distRenderer, file);
   if (fs.existsSync(srcFile)) {
     fs.copyFileSync(srcFile, destFile);
   }
 }
+fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.ico'), path.join(distRenderer, 'app-icon.ico'));
 
 console.log('Static assets copied to dist/renderer.');
 

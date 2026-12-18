@@ -10,7 +10,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { screen } from 'electron';
+import { app, screen } from 'electron';
 import { ViewerDisplayInfo } from '../shared/types';
 
 /** Highest refresh rate worth asking for: what the 120 FPS (Ultimate) stream can use. */
@@ -70,7 +70,13 @@ export class MacVirtualDisplay {
   private starting: Promise<number | null> | null = null;
   private stopTimer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly binary: string = path.join(__dirname, '..', 'native', 'swiftdesk-vdisplay')) {}
+  constructor(
+    private readonly binary: string = path.join(
+      app.getAppPath().endsWith('.asar') ? process.resourcesPath : path.join(__dirname, '..'),
+      'native',
+      'swiftdesk-vdisplay'
+    )
+  ) {}
 
   public isAvailable(): boolean {
     return process.platform === 'darwin' && fs.existsSync(this.binary);

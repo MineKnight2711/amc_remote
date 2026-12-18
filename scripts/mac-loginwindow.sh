@@ -16,7 +16,7 @@ LABEL="com.swiftdesk.remote.loginwindow"
 PLIST="/Library/LaunchAgents/${LABEL}.plist"
 APP_DEST="/Applications/SwiftDesk.app"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_SRC="${REPO_DIR}/dist/mac/SwiftDesk.app"
+APP_SRC="${REPO_DIR}/dist/mac/FalconDesk.app"
 
 die() { echo "✖ $*" >&2; exit 1; }
 xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }

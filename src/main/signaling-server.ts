@@ -338,7 +338,7 @@ export class HostSignalingServer {
           return;
         }
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('SwiftDesk Remote Desktop Host Active');
+        res.end('FalconDesk Remote Desktop Host Active');
       });
 
       const wss = new WebSocketServer({
@@ -386,7 +386,7 @@ export class HostSignalingServer {
       // to the user's own instance after login): tell viewers to reconnect rather than give up
       this.sendToSession(session, {
         type: 'session-closed',
-        reason: 'SwiftDesk trên máy đích đang khởi động lại, đang kết nối lại...',
+        reason: 'FalconDesk trên máy đích đang khởi động lại, đang kết nối lại...',
         reconnect: true,
       });
       if (session.ws) {

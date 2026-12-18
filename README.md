@@ -1,4 +1,4 @@
-# SwiftDesk — Remote Desktop 60FPS Qua Mã ID & IP (Windows & macOS)
+# FalconDesk — Remote Desktop 60FPS Qua Mã ID & IP (Windows & macOS)
 
 Ứng dụng điều khiển máy tính từ xa 2 chiều tốc độ cao được xây dựng bằng **Electron + TypeScript + Cloud ID Signaling + WebRTC P2P/TURN Hardware Acceleration** kết hợp với **Native C FFI (`koffi` -> `user32.dll` trên Windows & `CoreGraphics/Quartz` trên macOS)** cho độ trễ thao tác chuột/phím dưới `0.1ms`.
 
@@ -20,7 +20,22 @@
 
 ---
 
-## 🚀 Cách chạy và cập nhật trên Windows & macOS
+## Bộ cài macOS và Windows
+
+Chạy `npm ci` trong thư mục dự án, sau đó build trên hệ điều hành tương ứng.
+
+| Máy build | Lệnh | Kết quả trong `release/` |
+|---|---|---|
+| macOS có Xcode Command Line Tools | `npm run package:mac` | `FalconDesk-1.1.0-mac-arm64.dmg` trên Apple Silicon hoặc `FalconDesk-1.1.0-mac-x64.dmg` trên Mac Intel |
+| Windows x64 | `npm run package:win` | `FalconDesk-1.1.0-win-x64.exe` |
+
+Thoát bản SwiftDesk đang chạy trước khi mở FalconDesk. FalconDesk tiếp tục dùng thư mục dữ liệu SwiftDesk để giữ Mã ID, mật khẩu và các thiết bị tin cậy. Bản DMG ký ad-hoc và chưa notarize. Bản Windows mặc định không có chữ ký Authenticode.
+
+Trên Windows, nếu đã cài tác vụ Admin cho bản chạy từ repo, dùng `npm run win:admin:uninstall` để gỡ tác vụ cũ trước khi chuyển sang bộ cài. Sau khi cài FalconDesk vào thư mục mặc định, có thể bật lại bằng `npm run win:admin -- -Installed` trong repo. Nếu dùng đường dẫn cài riêng, thêm `-ExecutablePath` và đường dẫn đầy đủ của `FalconDesk.exe`. Nếu cần cài lại rule tường lửa, chọn `FalconDesk.exe` trong thư mục đã cài.
+
+Trên Mac đã dùng agent màn hình đăng nhập, tiếp tục cập nhật bằng `npm start` để cập nhật bundle tại đường dẫn mà agent đã đăng ký. Sau khi đổi bản, kiểm tra quyền Ghi màn hình và Trợ năng nếu macOS yêu cầu.
+
+## 🚀 Chạy và cập nhật từ mã nguồn
 
 ### Nếu mới tải lần đầu:
 ```bash
