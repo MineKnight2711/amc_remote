@@ -45,6 +45,17 @@ export class AutoStartManager {
       return enable;
     }
 
+    if (process.platform === 'darwin') {
+      // Keep a single auto-start entry on macOS (our LaunchAgent plist).
+      // Electron's login item duplicates it AND macOS Login Items drop CLI args ("--autostart"),
+      // which caused a second launch (and visible window / legacy Electron app) on every reboot.
+      try {
+        app.setLoginItemSettings({ openAtLogin: false });
+      } catch {}
+      await this.setMacLaunchAgentAutoStart(enable, execPath, args);
+      return enable;
+    }
+
     try {
       app.setLoginItemSettings({
         openAtLogin: enable,
@@ -55,9 +66,7 @@ export class AutoStartManager {
       console.warn('Electron setLoginItemSettings warning:', err);
     }
 
-    if (process.platform === 'darwin') {
-      await this.setMacLaunchAgentAutoStart(enable, execPath, args);
-    } else if (process.platform === 'linux') {
+    if (process.platform === 'linux') {
       await this.setLinuxDesktopAutoStart(enable, execPath, args);
     }
 
@@ -201,10 +210,21 @@ export class AutoStartManager {
 
       fs.mkdirSync(launchAgentsDir, { recursive: true });
 
-      // Detect if running inside SwiftDesk.app bundle
+      // Detect if running inside SwiftDesk.app bundle (prefer /Applications/SwiftDesk.app when installed)
+      const installedApp = '/Applications/SwiftDesk.app';
+      const hasInstalledApp = fs.existsSync(
+        path.join(installedApp, 'Contents', 'Resources', 'app', 'package.json')
+      );
       const appBundleMatch = execPath.match(/^(.+\.app)\/Contents\/MacOS\//);
-      const launchArgs = appBundleMatch
-        ? ['/usr/bin/open', '-a', appBundleMatch[1], '--args', '--autostart']
+      const bundlePath =
+        hasInstalledApp
+          ? installedApp
+          : appBundleMatch && !appBundleMatch[1].endsWith('/Electron.app')
+            ? appBundleMatch[1]
+            : null;
+      // `-g` opens in the background without bringing the app to the foreground on login
+      const launchArgs = bundlePath
+        ? ['/usr/bin/open', '-g', '-a', bundlePath, '--args', '--autostart']
         : [execPath, ...args];
 
       const programArgsXml = launchArgs

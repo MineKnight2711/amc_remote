@@ -270,7 +270,17 @@ const INJECT_STALL_LOG_MS = 400;
 const isMultiInstanceAllowed = process.argv.includes('--multi-instance');
 // Build this process started from; compared when a second instance is launched (see buildStamp)
 const startupBuildStamp = buildStamp();
-const isAutoStarted = process.argv.includes('--autostart');
+const isAutoStarted =
+  process.argv.includes('--autostart') ||
+  (process.platform === 'darwin' &&
+    (() => {
+      try {
+        const s = app.getLoginItemSettings();
+        return !!(s.wasOpenedAtLogin || s.wasOpenedAsHidden);
+      } catch {
+        return false;
+      }
+    })());
 
 // macOS pre-login instance, started at the login window (after a restart, or after logging out) by
 // /Library/LaunchAgents/com.swiftdesk.remote.loginwindow.plist. It runs as root, so it gets its own
