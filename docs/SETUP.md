@@ -32,13 +32,13 @@ npm start
 
 Để điều khiển được **cả khi chưa đăng nhập / màn hình khoá**, cài thêm 2 thành phần (mỗi cái 1 lần):
 
-**a) Agent màn hình đăng nhập** — để SwiftDesk tự chạy ở màn hình đăng nhập sau khi khởi động lại:
+**a) Agent màn hình đăng nhập** — để FalconDesk tự chạy ở màn hình đăng nhập sau khi khởi động lại:
 
 ```bash
 npm run mac:loginwindow
 ```
 
-Sau khi cài, `npm start` sẽ cập nhật và chạy bản ở `/Applications/SwiftDesk.app`.
+Agent dùng `/Applications/FalconDesk.app`. Nếu đã cài từ DMG, cài phiên bản mới bằng cách thay app trong Applications. Nếu dùng bản từ mã nguồn, `npm start` cập nhật bản đã cài. Để chuyển agent từ tên SwiftDesk cũ, thoát hẳn app, chạy lại `npm run mac:loginwindow` rồi mở FalconDesk trong Applications.
 
 **b) Helper gõ phím (quan trọng cho màn hình khoá/đăng nhập)** — tiến trình native quyền root, giống cơ chế RustDesk:
 

@@ -131,25 +131,29 @@ if (process.platform !== 'darwin') {
     execSync('pkill -f "(SwiftDesk|FalconDesk).app/Contents/MacOS" || true', { stdio: 'ignore' });
   } catch {}
 
-  // With the login-window agent installed (scripts/mac-loginwindow.sh), /Applications/SwiftDesk.app is
-  // the copy macOS runs at the login screen: keep it current and run that one, so both share one app
+  // Keep the installed source bundle current when it also serves the login-window agent.
+  // A copy installed from the DMG has a different executable and is updated by replacing the app.
   let appToLaunch = falconDeskApp;
-  const installedApp = '/Applications/SwiftDesk.app';
+  const installedApp = '/Applications/FalconDesk.app';
   if (fs.existsSync(path.join(installedApp, 'Contents', 'Resources', 'app', 'package.json'))) {
     try {
       execSync(`rsync -a --delete "${falconDeskApp}/" "${installedApp}/"`);
       appToLaunch = installedApp;
-      console.log('[SwiftDesk macOS] Updated /Applications/SwiftDesk.app (login-window agent installed)');
+      console.log('[FalconDesk macOS] Updated /Applications/FalconDesk.app');
     } catch (err) {
-      console.warn('[SwiftDesk macOS] Could not update /Applications/SwiftDesk.app:', err.message);
+      console.warn('[FalconDesk macOS] Could not update /Applications/FalconDesk.app:', err.message);
     }
   }
 
-  console.log('[SwiftDesk macOS] Launching standalone SwiftDesk.app via macOS LaunchServices...');
-  console.log(
-    '[SwiftDesk macOS] Quyền Accessibility & Screen Recording sẽ được cấp riêng cho app "SwiftDesk" (không phải VS Code)!'
-  );
+  try {
+    const loginWindowProgram = execFileSync('/usr/libexec/PlistBuddy', [
+      '-c', 'Print :ProgramArguments:0', '/Library/LaunchAgents/com.swiftdesk.remote.loginwindow.plist',
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (loginWindowProgram.startsWith('/Applications/SwiftDesk.app/')) {
+      console.log('[FalconDesk macOS] Agent màn hình đăng nhập còn dùng tên SwiftDesk. Thoát app rồi chạy npm run mac:loginwindow để cập nhật.');
+    }
+  } catch {} // The login-window agent is optional.
 
-  // Launch via `open -a` so macOS WindowServer/launchd owns the process, NOT VS Code!
-  execSync(`open -n -a "${appToLaunch}"`, { stdio: 'inherit' });
+  console.log('[FalconDesk macOS] Launching FalconDesk.app via macOS LaunchServices...');
+  execFileSync('open', ['-n', '-a', appToLaunch], { stdio: 'inherit' });
 }

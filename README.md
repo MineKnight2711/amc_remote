@@ -33,7 +33,7 @@ Thoát bản SwiftDesk đang chạy trước khi mở FalconDesk. FalconDesk ti�
 
 Trên Windows, nếu đã cài tác vụ Admin cho bản chạy từ repo, dùng `npm run win:admin:uninstall` để gỡ tác vụ cũ trước khi chuyển sang bộ cài. Sau khi cài FalconDesk vào thư mục mặc định, có thể bật lại bằng `npm run win:admin -- -Installed` trong repo. Nếu dùng đường dẫn cài riêng, thêm `-ExecutablePath` và đường dẫn đầy đủ của `FalconDesk.exe`. Nếu cần cài lại rule tường lửa, chọn `FalconDesk.exe` trong thư mục đã cài.
 
-Trên Mac đã dùng agent màn hình đăng nhập, tiếp tục cập nhật bằng `npm start` để cập nhật bundle tại đường dẫn mà agent đã đăng ký. Sau khi đổi bản, kiểm tra quyền Ghi màn hình và Trợ năng nếu macOS yêu cầu.
+Nếu **Login Items & Extensions** trên Mac còn hiện **SwiftDesk** do đã cài agent màn hình đăng nhập, thoát app rồi chạy lại `npm run mac:loginwindow` trong repo và nhập mật khẩu quản trị. Lệnh chuyển agent sang `/Applications/FalconDesk.app` và giữ bản cũ làm dự phòng. Mở FalconDesk từ Applications sau khi chạy xong. Có thể cần cấp lại quyền Ghi màn hình và Trợ năng.
 
 ## 🚀 Chạy và cập nhật từ mã nguồn
 

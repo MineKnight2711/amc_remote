@@ -1,5 +1,5 @@
 #!/bin/bash
-# SwiftDesk login-window agent for macOS.
+# FalconDesk login-window agent for macOS.
 #
 # Without it, SwiftDesk only starts after someone logs in, so after a restart the Mac is unreachable.
 # This installs a LaunchAgent limited to the LoginWindow session: macOS starts it (as root) whenever
@@ -12,9 +12,11 @@
 #   sudo bash scripts/mac-loginwindow.sh power       # optional: auto power-on after a power cut, wake on LAN
 set -euo pipefail
 
-LABEL="com.swiftdesk.remote.loginwindow"
+BUNDLE_ID="com.swiftdesk.remote"
+LABEL="${BUNDLE_ID}.loginwindow"
 PLIST="/Library/LaunchAgents/${LABEL}.plist"
-APP_DEST="/Applications/SwiftDesk.app"
+APP_DEST="/Applications/FalconDesk.app"
+LEGACY_APP="/Applications/SwiftDesk.app"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_SRC="${REPO_DIR}/dist/mac/FalconDesk.app"
 
@@ -62,35 +64,50 @@ TXT
 
 case "${1:-install}" in
   install)
-    [[ -d "$APP_SRC" ]] || die "Chưa có ${APP_SRC}. Chạy 'npm start' một lần trước."
-    [[ -f "$CONFIG_FILE" ]] || die "Chưa có cấu hình SwiftDesk của ${TARGET_USER}. Mở SwiftDesk một lần trước."
+    [[ -f "$CONFIG_FILE" ]] || die "Chưa có cấu hình của ${TARGET_USER}. Mở FalconDesk một lần trước."
+    if pgrep -f '^/Applications/SwiftDesk\.app/Contents/MacOS/' >/dev/null; then
+      die "Thoát hẳn FalconDesk hoặc SwiftDesk cũ (⌘Q) trước khi chuyển agent sang tên mới."
+    fi
 
-    echo "→ Cài SwiftDesk vào ${APP_DEST}"
-    # Same signed bundle = same identity, so the Screen Recording / Accessibility permissions already
-    # granted to SwiftDesk apply. Owned by the user so 'npm start' keeps it updated without sudo.
-    # (Never kill the running SwiftDesk here: this script is typically run through a remote session.)
-    rsync -a --delete "${APP_SRC}/" "${APP_DEST}/"
-    chown -R "${TARGET_USER}:admin" "${APP_DEST}"
-    xattr -cr "${APP_DEST}" 2>/dev/null || true
+    [[ ! -L "$APP_DEST" ]] || die "${APP_DEST} là liên kết. Hãy cài FalconDesk vào Applications trước."
+    if [[ ! -e "$APP_DEST" ]]; then
+      [[ -d "$APP_SRC" ]] || die "Chưa có FalconDesk.app. Cài từ DMG hoặc chạy 'npm start' một lần."
+      echo "→ Cài FalconDesk vào ${APP_DEST}"
+      codesign --verify --deep --strict "$APP_SRC"
+      ditto "$APP_SRC" "$APP_DEST"
+      # A source build can still be updated by the user with npm start.
+      chown -R "${TARGET_USER}:admin" "$APP_DEST"
+    fi
+    installed_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_DEST}/Contents/Info.plist")"
+    [[ "$installed_id" == "$BUNDLE_ID" ]] || die "${APP_DEST} không phải FalconDesk."
+    codesign --verify --deep --strict "$APP_DEST"
     EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${APP_DEST}/Contents/Info.plist")"
+    [[ -n "$EXEC_NAME" && "$EXEC_NAME" != */* && -x "${APP_DEST}/Contents/MacOS/${EXEC_NAME}" ]] ||
+      die "Không tìm thấy chương trình chạy của FalconDesk."
 
     mkdir -p "/Library/Logs/SwiftDesk" "/Library/Application Support/SwiftDesk/loginwindow"
 
     echo "→ Tạo ${PLIST}"
-    cat > "$PLIST" <<EOF
+    plist_temp="$(mktemp "${PLIST}.XXXXXX")"
+    trap 'rm -f "$plist_temp"' EXIT
+    cat > "$plist_temp" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
   <string>${LABEL}</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>${BUNDLE_ID}</string>
+  </array>
   <key>LimitLoadToSessionType</key>
   <array>
     <string>LoginWindow</string>
   </array>
   <key>ProgramArguments</key>
   <array>
-    <string>${APP_DEST}/Contents/MacOS/${EXEC_NAME}</string>
+    <string>$(printf '%s' "${APP_DEST}/Contents/MacOS/${EXEC_NAME}" | xml_escape)</string>
     <string>--login-window</string>
     <string>--no-sandbox</string>
     <string>--config-file=$(printf '%s' "$CONFIG_FILE" | xml_escape)</string>
@@ -111,15 +128,27 @@ case "${1:-install}" in
 </dict>
 </plist>
 EOF
-    chown root:wheel "$PLIST"
-    chmod 644 "$PLIST"
-    plutil -lint "$PLIST" >/dev/null || die "plist không hợp lệ"
+    chown root:wheel "$plist_temp"
+    chmod 644 "$plist_temp"
+    plutil -lint "$plist_temp" >/dev/null || die "plist không hợp lệ"
+    mv -f "$plist_temp" "$PLIST"
+    trap - EXIT
+
+    # Keep the old bundle as a rollback copy outside Applications once the agent points to FalconDesk.
+    if [[ -d "$LEGACY_APP" && ! -L "$LEGACY_APP" ]]; then
+      legacy_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${LEGACY_APP}/Contents/Info.plist" 2>/dev/null || true)"
+      if [[ "$legacy_id" == "$BUNDLE_ID" ]]; then
+        backup_dir="$(mktemp -d '/Library/Application Support/SwiftDesk/legacy-app.XXXXXX')"
+        mv "$LEGACY_APP" "$backup_dir/SwiftDesk.app.backup"
+        echo "→ Đã giữ bản cũ tại ${backup_dir}/SwiftDesk.app.backup"
+      fi
+    fi
 
     echo "✓ Đã cài. Agent tự chạy mỗi khi màn hình đăng nhập xuất hiện (sau khi khởi động lại hoặc Log Out)."
     check_filevault
     cat <<TXT
 
-Từ giờ 'npm start' sẽ cập nhật và chạy bản ở ${APP_DEST}.
+Mở FalconDesk trong Applications để cập nhật mục tự khởi động khi bạn đăng nhập.
 Thử ngay: Apple menu › Log Out (không cần khởi động lại), rồi từ Windows kết nối Mã ID như bình thường,
 gõ mật khẩu Mac để đăng nhập; viewer sẽ tự kết nối lại vào phiên của bạn.
 Log ở màn hình đăng nhập: /Library/Logs/SwiftDesk/swiftdesk.log

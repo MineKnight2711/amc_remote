@@ -17,7 +17,7 @@ function windowsAdminTask(action: 'Open' | 'Logon'): string {
 export class AutoStartManager {
   /**
    * Enables or disables automatic launch when Windows or macOS starts up.
-   * Supports both packaged (.exe / SwiftDesk.app) and unpackaged Electron modes.
+   * Supports both packaged FalconDesk and unpackaged Electron modes.
    */
   public static async setAutoStart(enable: boolean): Promise<boolean> {
     const execPath = process.execPath;
@@ -212,18 +212,8 @@ export class AutoStartManager {
 
       fs.mkdirSync(launchAgentsDir, { recursive: true });
 
-      // Detect if running inside SwiftDesk.app bundle (prefer /Applications/SwiftDesk.app when installed)
-      const installedApp = '/Applications/SwiftDesk.app';
-      const hasInstalledApp = fs.existsSync(
-        path.join(installedApp, 'Contents', 'Resources', 'app', 'package.json')
-      );
       const appBundleMatch = execPath.match(/^(.+\.app)\/Contents\/MacOS\//);
-      const bundlePath =
-        hasInstalledApp
-          ? installedApp
-          : appBundleMatch && !appBundleMatch[1].endsWith('/Electron.app')
-            ? appBundleMatch[1]
-            : null;
+      const bundlePath = appBundleMatch && !appBundleMatch[1].endsWith('/Electron.app') ? appBundleMatch[1] : null;
       // `-g` opens in the background without bringing the app to the foreground on login
       const launchArgs = bundlePath
         ? ['/usr/bin/open', '-g', '-a', bundlePath, '--args', '--autostart']
