@@ -98,6 +98,8 @@
     reliableChannel: RTCDataChannel | null;
     pendingIce: RTCIceCandidateInit[];
     remoteDescSet: boolean;
+    offeredQuality?: Quality;
+    qualityOfferInProgress?: boolean;
     activeDisplayId: string;
     sourceId: string; // desktop capture source being streamed
     quality: Quality;
@@ -152,6 +154,9 @@
   let clientHasWebRtcVideo = false;
   let lastHostStats: {
     fps: number;
+    quality?: Quality;
+    bitrateCapKbps?: number;
+    sentKbps?: number;
     width: number;
     height: number;
     srcWidth?: number;
@@ -651,7 +656,10 @@
       const m = /^a=fmtp:(\d+) /.exec(line);
       if (!m || !codecPts.has(m[1])) return line;
       hasFmtp.add(m[1]);
-      return line.includes('x-google-max-bitrate') ? line : `${line};${boost}`;
+      const prefix = m[0];
+      const params = line.slice(prefix.length).split(';').map((param) => param.trim())
+        .filter((param) => param && !/^x-google-(min|start|max)-bitrate\s*=/i.test(param));
+      return `${prefix}${[...params, boost].join(';')}`;
     });
     // VP8 has no fmtp line of its own: without one it would start at WebRTC's 300 kbps and crawl up
     return boosted
@@ -1407,16 +1415,24 @@
   }
 
   /**
-   * Re-applies the downscale when the capture size changes. Until the first frames arrive, Chromium
+   * Re-applies sender settings if negotiation reset the cap or the capture size changes. Chromium
    * reports the capture constraints (3840x2160) as the track size, so a 1920x1080 host would otherwise
    * keep streaming at half the requested resolution; the host's screen resolution can also change.
    */
-  async function reconcileSenderScale(peer: HostPeerSession): Promise<void> {
+  async function reconcileSenderEncoding(peer: HostPeerSession): Promise<void> {
     const sender = peer.videoSender;
     if (!sender) return;
     const want = senderScale(peer);
-    const have = sender.getParameters().encodings?.[0]?.scaleResolutionDownBy || 1;
-    if (Math.abs(want - have) / have > 0.01) await tuneSenderEncoding(peer);
+    const encoding = sender.getParameters().encodings?.[0];
+    const have = encoding?.scaleResolutionDownBy || 1;
+    if (encoding?.maxBitrate !== senderBitrateCap(peer) || Math.abs(want - have) / have > 0.01) {
+      await tuneSenderEncoding(peer);
+    }
+  }
+
+  function senderBitrateCap(peer: HostPeerSession): number {
+    const profile = QUALITY_PROFILES[peer.quality];
+    return peer.gameMode ? profile.gameMaxBitrate ?? profile.maxBitrate : profile.maxBitrate;
   }
 
   async function tuneSenderEncoding(peer: HostPeerSession): Promise<void> {
@@ -1429,7 +1445,7 @@
       }
       const profile = QUALITY_PROFILES[peer.quality];
       const encoding = params.encodings[0];
-      encoding.maxBitrate = peer.gameMode ? profile.gameMaxBitrate ?? profile.maxBitrate : profile.maxBitrate;
+      encoding.maxBitrate = senderBitrateCap(peer);
       encoding.maxFramerate = peer.quality === 'low' ? (peer.gameMode ? 60 : 30) : profile.fps;
       encoding.scaleResolutionDownBy = senderScale(peer);
       if (currentPlatform === 'win32') params.degradationPreference = 'maintain-framerate';
@@ -1438,7 +1454,7 @@
       encoding.networkPriority = peer.quality === 'ultimate' ? 'high' : 'low';
       await sender.setParameters(params);
     } catch (err) {
-      console.warn('[HostWebRTC] Could not set sender encoding parameters:', err);
+      console.warn(`[HostWebRTC] Could not apply ${peer.quality} sender parameters: ${errorText(err)}`);
     }
   }
 
@@ -1744,7 +1760,6 @@
           applyContentHint(peerSession.stream?.getVideoTracks()[0] || videoTrack, peerSession.quality, peerSession.gameMode);
         }
       }
-      if (pc && videoSender) preferFastScreenCodec(pc, videoSender, peerSession.quality);
       if (peerSession.gameMode) reportHostGameMode(); // game mode asked for before the session was set up
       void syncHostAudio(peerSession); // a Mac / "off" says so now; the capture below says the rest
       if (peerSession.audioCapturing) {
@@ -1775,12 +1790,13 @@
       let prevEncodeTime = 0;
       let prevLimit = 'none';
       let prevEncoder = '';
+      let prevQuality: Quality | undefined;
       let lastLimitedLogAt = 0;
       const sharpness = createSharpnessController(hostSessionStartedAt);
       let prevBytesSent = 0;
       let prevBytesAt = 0;
       peerSession.statsTimer = window.setInterval(async () => {
-        void reconcileSenderScale(peerSession);
+        void reconcileSenderEncoding(peerSession);
         const input = await swiftdesk.getInputDiagnostics().catch(() => null);
         if (hostPeers.get(sessionId) !== peerSession) return;
         if (!pc || reliableChannel?.readyState !== 'open') {
@@ -1805,6 +1821,8 @@
             if (r.type === 'media-source' && r.kind === 'video') reportedCaptureFps = r.framesPerSecond;
           });
           const coalesced = hostInputPump.takeCoalesced();
+          const bitrateCap = peerSession.videoSender?.getParameters().encodings?.[0]?.maxBitrate;
+          const bitrateCapKbps = bitrateCap === undefined ? undefined : Math.round(bitrateCap / 1000);
           stats.forEach((r: any) => {
             if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
             const codec = r.codecId ? (stats as any).get(r.codecId) : null;
@@ -1862,15 +1880,18 @@
             const limit = webrtcLimit === 'none' && peerSession.sharpLevel ? 'bandwidth' : webrtcLimit;
             const logIt =
               now - hostSessionStartedAt < HEALTH_LOG_WINDOW_MS ||
+              peerSession.quality !== prevQuality ||
               limit !== prevLimit ||
               (peerSession.sharpLevel ?? 0) !== sharpBefore ||
               (limit !== 'none' && now - lastLimitedLogAt >= 10_000);
             prevLimit = limit;
+            prevQuality = peerSession.quality;
             if (logIt) {
               if (limit !== 'none') lastLimitedLogAt = now;
               console.log(
                 `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} capture=${captureFps ?? '?'} ${r.frameWidth}x${r.frameHeight} ` +
-                  `limit=${limit} bwe=${bweKbps}kbps sent=${sentKbps ?? '?'}kbps qp=${qp ?? '?'} sharp=${peerSession.sharpLevel ?? 0} ` +
+                `limit=${limit} quality=${peerSession.quality} cap=${bitrateCapKbps ?? '?'}kbps ` +
+                `bwe=${bweKbps}kbps sent=${sentKbps ?? '?'}kbps qp=${qp ?? '?'} sharp=${peerSession.sharpLevel ?? 0} ` +
                   `game=${peerSession.gameMode ? 1 : 0} ` +
                   `encode=${encodeMs ?? '?'}ms coalesced=${coalesced} ` +
                   formatInputDiagnostics(input)
@@ -1880,6 +1901,9 @@
               JSON.stringify({
                 type: 'host-stats',
                 fps: r.framesPerSecond || 0,
+                quality: peerSession.quality,
+                bitrateCapKbps,
+                sentKbps,
                 captureFps,
                 encodeMs,
                 width: r.frameWidth || 0,
@@ -1910,11 +1934,14 @@
       };
 
       step = 'offer';
+      const offeredQuality = peerSession.quality;
+      if (videoSender) preferFastScreenCodec(pc, videoSender, offeredQuality);
       const offer = await pc.createOffer({
         offerToReceiveAudio: false,
         offerToReceiveVideo: false,
       });
       await pc.setLocalDescription(offer);
+      peerSession.offeredQuality = offeredQuality;
       const sdp = await collectInitialSdp(pc, ipv6Only, sendIce);
       if (startup.signal.aborted) return;
 
@@ -1968,19 +1995,27 @@
     peer.sourceId = sourceId;
   }
 
-  /** New offer with the codec order of the peer's quality (the viewer answers on the same connection). */
-  async function renegotiateHostCodec(peer: HostPeerSession): Promise<void> {
-    if (!peer.pc || !peer.videoSender || !peer.remoteDescSet || peer.pc.signalingState !== 'stable') return;
+  /** Refresh the SDP bitrate bounds even if the new quality uses the same codec. */
+  async function renegotiateHostQuality(peer: HostPeerSession): Promise<void> {
+    const { pc, videoSender, quality } = peer;
+    if (!pc || !videoSender || !peer.remoteDescSet || pc.signalingState !== 'stable' ||
+        peer.qualityOfferInProgress || peer.offeredQuality === quality) return;
+    peer.qualityOfferInProgress = true;
     try {
-      preferFastScreenCodec(peer.pc, peer.videoSender, peer.quality);
-      await peer.pc.setLocalDescription(await peer.pc.createOffer());
+      if (!peer.offeredQuality || firstCodecChoice(peer.offeredQuality) !== firstCodecChoice(quality)) {
+        preferFastScreenCodec(pc, videoSender, quality);
+      }
+      await pc.setLocalDescription(await pc.createOffer());
+      peer.offeredQuality = quality;
       swiftdesk.sendSignalToClient(peer.sessionId, {
         type: 'webrtc-offer',
-        sdp: toPlainSdp(peer.pc.localDescription, peer.ipv6Only),
+        sdp: toPlainSdp(pc.localDescription, peer.ipv6Only),
         displayId: peer.activeDisplayId,
       });
     } catch (err) {
-      console.warn('[HostWebRTC] Codec renegotiation failed:', err);
+      console.warn(`[HostWebRTC] Could not renegotiate ${quality}: ${errorText(err)}`);
+    } finally {
+      peer.qualityOfferInProgress = false;
     }
   }
 
@@ -2025,6 +2060,9 @@
       peer.remoteDescSet = true;
       const pc = peer.pc;
       await Promise.all(peer.pendingIce.splice(0).map((candidate) => pc.addIceCandidate(candidate).catch(() => {})));
+      await tuneSenderEncoding(peer);
+      // A newer selection may have arrived while waiting for this answer.
+      await renegotiateHostQuality(peer);
     } else if (msg.type === 'webrtc-ice' && peer.pc && msg.candidate) {
       if (peer.ipv6Only && !isDirectIpv6Candidate(msg.candidate.candidate || '')) return;
       peer.ipv6Bridge?.onRemoteCandidate(msg.candidate.candidate || '');
@@ -2065,10 +2103,7 @@
       }
       peer.sharpLevel = 0;
       await tuneSenderEncoding(peer);
-      // A different codec (VP8 for ultimate, H.264 on the GPU) needs a new offer; the session keeps running
-      if (firstCodecChoice(previous) !== firstCodecChoice(peer.quality)) {
-        await renegotiateHostCodec(peer);
-      }
+      await renegotiateHostQuality(peer);
     } else if (msg.type === 'game-mode') {
       peer.gameMode = !!msg.on;
       const track = peer.stream?.getVideoTracks()[0];
@@ -2904,6 +2939,9 @@
       }
 
       const h = lastHostStats;
+      const hostBitrate = h?.quality
+        ? `quality=${h.quality} cap=${h.bitrateCapKbps ?? '?'}kbps sent=${h.sentKbps ?? '?'}kbps `
+        : '';
       const framesReceived = inbound.framesReceived || 0;
       const bytesReceived = inbound.bytesReceived || 0;
       const inputsSent = inputsSentSinceSample;
@@ -2950,7 +2988,7 @@
             `inputsSent=${inputsSent} fastBuffered=${clientFastChannel?.bufferedAmount ?? '?'} ` +
             `focus=${document.hasFocus() ? 1 : 0} ice=${clientPc?.iceConnectionState} | ` +
             (h
-              ? `host: fps=${Math.round(h.fps)} ${h.width}x${h.height} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps ` +
+              ? `host: fps=${Math.round(h.fps)} ${h.width}x${h.height} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps ` + hostBitrate +
                 `capture=${h.captureFps ?? '?'}fps encode=${h.encodeMs ?? '?'}ms qp=${h.qp ?? '?'} ` +
                 `coalesced=${h.coalesced ?? '?'} ${formatInputDiagnostics(h.input)}`
               : 'host: ?')
@@ -2972,7 +3010,7 @@
         (h
           ? `host: ${h.fps}fps ${h.width}x${h.height} (src ${h.srcWidth || '?'}x${h.srcHeight || '?'}) ` +
             `capture=${h.captureFps ?? '?'}fps encode=${h.encodeMs ?? '?'}ms ` +
-            `${h.codec} encoder=${h.encoder} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps qp=${h.qp ?? '?'} ` +
+            `${h.codec} encoder=${h.encoder} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps qp=${h.qp ?? '?'} ` + hostBitrate +
             `${formatInputDiagnostics(h.input)} | `
           : 'host: ? | ') +
         iceSummary;
@@ -4459,6 +4497,7 @@
       type: 'change-quality',
       quality: clientQuality,
     });
+    void saveViewerQuality(clientQuality);
     showToast(`Chất lượng: ${QUALITY_LABEL[clientQuality]}`, 'info');
     elViewerStage.focus();
   });
@@ -4994,13 +5033,16 @@
     });
   }
 
-  elQualitySeg.addEventListener('click', async (e) => {
-    const b = (e.target as Element).closest<HTMLButtonElement>('button[data-q]');
-    if (!b || !b.dataset.q) return;
-    elRemoteQualitySelect.value = b.dataset.q;
+  async function saveViewerQuality(quality: Quality): Promise<void> {
+    elRemoteQualitySelect.value = quality;
     renderQualitySeg();
-    const res = await swiftdesk.updateSettings({ defaultQuality: b.dataset.q as Quality });
-    if (res.config) currentConfig = res.config;
+    const res = await swiftdesk.updateSettings({ defaultQuality: quality });
+    if (res.config && elRemoteQualitySelect.value === quality) currentConfig = res.config;
+  }
+
+  elQualitySeg.addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>('button[data-q]');
+    if (isQuality(b?.dataset.q)) void saveViewerQuality(b.dataset.q);
   });
 
   // Drawers: settings and the user guide (all explanations live in the guide)
