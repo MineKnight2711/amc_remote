@@ -156,6 +156,8 @@
     height: number;
     srcWidth?: number;
     srcHeight?: number;
+    captureFps?: number;
+    encodeMs?: number;
     limit: string;
     encoder: string;
     codec: string;
@@ -1076,7 +1078,7 @@
   // ============================================================================
 
   /**
-   * What each quality streams. On a Windows host with a GPU encoder, Ultimate and Ultra send H.264 High
+   * What each quality streams. On a Windows host with a GPU encoder, the 60/120 FPS profiles send H.264 High
    * from it (hardwareH264, see usesHardwareH264): the frame rate then no longer depends on CPU time the
    * game also needs. Without one, software encoders are the ceiling:
    * measured on an i9-14900HX, full-motion 1080p takes ~7 ms/frame with VP8 vs ~9-12 ms with AV1 / VP9,
@@ -1121,7 +1123,7 @@
       hardwareH264: true,
     },
     ultra: { fps: 60, maxBitrate: 25_000_000, minKbps: 1000, startKbps: 12000, maxKbps: 25000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER, hardwareH264: true },
-    balanced: { fps: 60, maxBitrate: 10_000_000, minKbps: 600, startKbps: 6000, maxKbps: 10000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER },
+    balanced: { fps: 60, maxBitrate: 10_000_000, minKbps: 600, startKbps: 6000, maxKbps: 10000, maxPixels: Infinity, captureMax: CAPTURE_4K, codecs: SCREEN_CODEC_ORDER, hardwareH264: true },
     low: { fps: 30, maxBitrate: 3_500_000, minKbps: 300, startKbps: 2500, maxKbps: 4000, maxPixels: Infinity, captureMax: { width: 1920, height: 1080 }, codecs: SCREEN_CODEC_ORDER },
   };
 
@@ -1247,16 +1249,11 @@
     });
   }
 
-  /**
-   * Chromium (Electron 33) ignores RTCRtpSendParameters.degradationPreference, so contentHint is what
-   * decides what WebRTC sacrifices under CPU/bandwidth pressure:
-   * 'detail' keeps native resolution (drops FPS), 'motion' keeps FPS (drops resolution).
-   */
   function applyContentHint(track: MediaStreamTrack, quality: Quality, gameMode = false): void {
     if ('contentHint' in track) {
-      // 'detail' keeps resolution and drops frames under load (text stays sharp); a game needs the
-      // opposite, and 'motion' also takes libvpx out of its slower screen-content mode
-      track.contentHint = quality === 'ultra' && !gameMode ? 'detail' : 'motion';
+      // Windows desktop sessions also need steady motion to show the cursor smoothly. Ultra on
+      // other hosts still prioritizes sharp text when the viewer is using the desktop.
+      track.contentHint = quality === 'ultra' && !gameMode && currentPlatform !== 'win32' ? 'detail' : 'motion';
     }
   }
 
@@ -1435,6 +1432,7 @@
       encoding.maxBitrate = peer.gameMode ? profile.gameMaxBitrate ?? profile.maxBitrate : profile.maxBitrate;
       encoding.maxFramerate = peer.quality === 'low' ? (peer.gameMode ? 60 : 30) : profile.fps;
       encoding.scaleResolutionDownBy = senderScale(peer);
+      if (currentPlatform === 'win32') params.degradationPreference = 'maintain-framerate';
       // Ultimate: this stream's packets go first, on the host and (DSCP) on networks that honour it
       encoding.priority = peer.quality === 'ultimate' ? 'high' : 'low';
       encoding.networkPriority = peer.quality === 'ultimate' ? 'high' : 'low';
@@ -1774,6 +1772,7 @@
       const hostSessionStartedAt = Date.now();
       let prevQpSum = 0;
       let prevFramesEncoded = 0;
+      let prevEncodeTime = 0;
       let prevLimit = 'none';
       let prevEncoder = '';
       let lastLimitedLogAt = 0;
@@ -1798,29 +1797,34 @@
         try {
           const stats = await pc.getStats();
           let bweKbps = 0;
-          let captureFps = 0; // frames the screen capturer delivers, before the encoder
+          let reportedCaptureFps: number | undefined;
           stats.forEach((r: any) => {
             if (r.type === 'candidate-pair' && r.nominated && r.availableOutgoingBitrate) {
               bweKbps = Math.round(r.availableOutgoingBitrate / 1000);
             }
-            if (r.type === 'media-source' && r.kind === 'video' && r.framesPerSecond) {
-              captureFps = Math.round(r.framesPerSecond);
-            }
+            if (r.type === 'media-source' && r.kind === 'video') reportedCaptureFps = r.framesPerSecond;
           });
           const coalesced = hostInputPump.takeCoalesced();
           stats.forEach((r: any) => {
             if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
             const codec = r.codecId ? (stats as any).get(r.codecId) : null;
+            const capture = r.mediaSourceId ? (stats as any).get(r.mediaSourceId) : null;
+            const captureFps = capture?.framesPerSecond ?? reportedCaptureFps;
             const src = peerSession.stream?.getVideoTracks()[0]?.getSettings();
             // Average QP of the frames encoded this tick: how hard the bitrate squeezes the picture
             // (VP8 0-127, H.264 0-51; WebRTC drops the resolution when it stays high, reported as limit=bandwidth)
             const framesEncoded = r.framesEncoded || 0;
+            const encodedSinceSample = framesEncoded - prevFramesEncoded;
             const qp =
-              framesEncoded > prevFramesEncoded && r.qpSum !== undefined
-                ? Math.round((r.qpSum - prevQpSum) / (framesEncoded - prevFramesEncoded))
+              encodedSinceSample > 0 && r.qpSum !== undefined
+                ? Math.round((r.qpSum - prevQpSum) / encodedSinceSample)
                 : undefined;
+            const encodeMs = encodedSinceSample > 0 && r.totalEncodeTime >= prevEncodeTime
+              ? Math.round((r.totalEncodeTime - prevEncodeTime) * 10_000 / encodedSinceSample) / 10
+              : undefined;
             prevQpSum = r.qpSum || 0;
             prevFramesEncoded = framesEncoded;
+            prevEncodeTime = r.totalEncodeTime || 0;
             const now = Date.now();
             // What the encoder really sent this tick (bwe= is only what the network estimate allows)
             const sentKbps =
@@ -1838,7 +1842,7 @@
             // VP8 / H.264: the host picks the resolution from the frames the encoder drops (see SHARP_STEPS)
             const sharpBefore = peerSession.sharpLevel ?? 0;
             if (/vp8|h264/i.test(codec?.mimeType || '')) {
-              const level = sharpness.tick({ level: sharpBefore, encFps: r.framesPerSecond || 0, captureFps, now });
+              const level = sharpness.tick({ level: sharpBefore, encFps: r.framesPerSecond || 0, captureFps: captureFps ?? 0, now });
               if (level !== sharpBefore) {
                 console.log(
                   `[HostSharpness] ${r.frameWidth}x${r.frameHeight} ${level > sharpBefore ? 'down' : 'up'} to step ${level} ` +
@@ -1865,10 +1869,10 @@
             if (logIt) {
               if (limit !== 'none') lastLimitedLogAt = now;
               console.log(
-                `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} capture=${captureFps} ${r.frameWidth}x${r.frameHeight} ` +
+                `[HostHealth] fps=${Math.round(r.framesPerSecond || 0)} capture=${captureFps ?? '?'} ${r.frameWidth}x${r.frameHeight} ` +
                   `limit=${limit} bwe=${bweKbps}kbps sent=${sentKbps ?? '?'}kbps qp=${qp ?? '?'} sharp=${peerSession.sharpLevel ?? 0} ` +
                   `game=${peerSession.gameMode ? 1 : 0} ` +
-                  `encode=${r.framesEncoded ? ((r.totalEncodeTime / r.framesEncoded) * 1000).toFixed(1) : '?'}ms coalesced=${coalesced} ` +
+                  `encode=${encodeMs ?? '?'}ms coalesced=${coalesced} ` +
                   formatInputDiagnostics(input)
               );
             }
@@ -1876,6 +1880,8 @@
               JSON.stringify({
                 type: 'host-stats',
                 fps: r.framesPerSecond || 0,
+                captureFps,
+                encodeMs,
                 width: r.frameWidth || 0,
                 height: r.frameHeight || 0,
                 srcWidth: src?.width || 0,
@@ -2945,7 +2951,8 @@
             `focus=${document.hasFocus() ? 1 : 0} ice=${clientPc?.iceConnectionState} | ` +
             (h
               ? `host: fps=${Math.round(h.fps)} ${h.width}x${h.height} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps ` +
-                `qp=${h.qp ?? '?'} coalesced=${h.coalesced ?? '?'} ${formatInputDiagnostics(h.input)}`
+                `capture=${h.captureFps ?? '?'}fps encode=${h.encodeMs ?? '?'}ms qp=${h.qp ?? '?'} ` +
+                `coalesced=${h.coalesced ?? '?'} ${formatInputDiagnostics(h.input)}`
               : 'host: ?')
         );
       }
@@ -2964,6 +2971,7 @@
         `dropped=${inbound.framesDropped || 0} jb=${jbMs}ms smooth=${smoothingMs ? `${smoothingMs}ms` : 'off'} | ` +
         (h
           ? `host: ${h.fps}fps ${h.width}x${h.height} (src ${h.srcWidth || '?'}x${h.srcHeight || '?'}) ` +
+            `capture=${h.captureFps ?? '?'}fps encode=${h.encodeMs ?? '?'}ms ` +
             `${h.codec} encoder=${h.encoder} limit=${h.limit} bwe=${h.bweKbps ?? '?'}kbps qp=${h.qp ?? '?'} ` +
             `${formatInputDiagnostics(h.input)} | `
           : 'host: ? | ') +
